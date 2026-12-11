@@ -45,8 +45,8 @@ cd binja
 make
 
 # Optional: install system-wide so 'binja' works from anywhere
-chmod +x install.sh
-./install.sh
+chmod +x scripts/install.sh
+./scripts/install.sh
 
 # Run
 binja ./target_binary            # if installed
@@ -126,8 +126,8 @@ make
 make debug
 
 # Install using the bundled installer script
-chmod +x install.sh
-./install.sh
+chmod +x scripts/install.sh
+./scripts/install.sh
 
 # Clean build artifacts
 make clean
@@ -138,7 +138,7 @@ make help
 
 Note: `make debug` sets `-g -O0 -DDEBUG` in addition to the release flags. To enable sanitizers, add `-fsanitize=address,undefined` to `DEBUG_FLAGS` in the Makefile.
 
-The resulting binary is `./binja` in the project directory. You can run it directly from there, or use `./install.sh` to make the installer executable and run the project install script, which copies it to `/usr/bin`.
+The resulting binary is `./binja` in the project root. Object files are placed under `build/`. You can run `./binja` directly from the root, or use `./scripts/install.sh` to make the installer executable and run the project install script, which copies it to `/usr/bin`.
 
 If you have previously installed binja to a different prefix, remove the old binary first to avoid one copy silently shadowing the other on your `PATH`:
 
@@ -233,18 +233,14 @@ binja consists of five primary modules: `main` (CLI and REPL), `elf_parser` (man
 
 ```
 binja/
-├── main.cpp
-├── elf_parser.cpp
-├── elf_parser.h
-├── disassembler.cpp
-├── disassembler.h
-├── patcher.cpp
-├── patcher.h
-├── rop_finder.cpp
-├── rop_finder.h
-├── VERSION
+├── src/          (C++ sources and headers)
+├── scripts/      (install.sh, uninstall.sh)
+├── tests/        (test.c)
 ├── Makefile
-└── README.md
+├── VERSION
+├── README.md
+├── LICENSE
+└── .gitignore
 ```
 
 ---
@@ -284,8 +280,8 @@ After pulling changes, always rebuild from a clean state before reinstalling, an
 ```bash
 make clean
 make
-chmod +x install.sh
-./install.sh
+chmod +x scripts/install.sh
+./scripts/install.sh
 binja --version
 ```
 
