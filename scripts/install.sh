@@ -19,7 +19,7 @@ fi
 
 echo -e "\033[0;34m[INSTALL]\033[0m Installing binja to /usr/bin..."
 
-sudo mv ./binja /usr/bin/binja
+sudo cp ./binja /usr/bin/binja
 sudo chmod 755 /usr/bin/binja
 
 # Install man page if it exists
