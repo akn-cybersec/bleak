@@ -260,13 +260,13 @@ bleak -v
 Example output:
 
 ```
-bleak 1.1 (4df5d3a-2026-08-13T10:12:00Z)
+bleak 1.2 (4df5d3a-2026-08-13T10:12:00Z)
 ```
 
 To release a new version, update `VERSION` and commit it alongside your other changes:
 
 ```bash
-echo "1.1" > VERSION
+echo "1.2" > VERSION
 git add VERSION
 git commit -m "Bump version to 2.1"
 ```
