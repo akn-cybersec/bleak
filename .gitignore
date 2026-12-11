@@ -14,6 +14,7 @@ build/
 
 # History file
 .bleak_history
+.bleak/
 
 # Debug files
 *.dSYM/

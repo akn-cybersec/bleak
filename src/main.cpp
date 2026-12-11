@@ -2,6 +2,7 @@
 #include "disassembler.h"
 #include "patcher.h"
 #include "rop_finder.h"
+#include "cache.h"
 #include <iostream>
 #include <iomanip>
 #include <sstream>
@@ -13,6 +14,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <cstring>
+#include <cstdlib>
 
 
 // -----------------------------------------------------------------------------
@@ -69,6 +71,7 @@ namespace Color {
 
 // Global for signal handling
 ElfParser* g_current_elf = nullptr;
+CacheSession* g_cache_session = nullptr;
 
 // History file
 const std::string HISTORY_FILE = ".bleak_history";
@@ -90,7 +93,7 @@ void signal_handler(int sig);
 void cmd_info(ElfParser& elf);
 void cmd_functions(ElfParser& elf);
 void cmd_strings(ElfParser& elf, size_t min_len);
-void cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target);
+bool cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target);
 void cmd_xrefs(ElfParser& elf, Disassembler& dis, const std::string& target);
 void cmd_patch(ElfParser& elf, const std::string& target, const std::string& hex_bytes);
 void cmd_hexdump(ElfParser& elf, const std::string& section, size_t offset, size_t length);
@@ -171,18 +174,56 @@ uint64_t parse_address(const std::string& str) {
     return std::stoull(str, nullptr, 16);
 }
 
-void cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target) {
-    // Initialize disassembler
-    if (!dis.init(elf.is_64bit(), elf.is_little_endian())) {
-        return;
-    }
-    
+bool cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target) {
+    Symbol target_func;
+    bool have_target = false;
     if (is_hex_address(target)) {
         uint64_t addr = parse_address(target);
-        dis.disassemble_function(addr, elf);
+        for (const auto& function : elf.get_functions()) {
+            if (function.address == addr) {
+                target_func = function;
+                have_target = true;
+                break;
+            }
+        }
     } else {
-        dis.disassemble_function(target, elf);
+        for (const auto& function : elf.get_functions()) {
+            if (function.name == target) {
+                target_func = function;
+                have_target = true;
+                break;
+            }
+        }
     }
+
+    if (g_cache_session && have_target) {
+        CacheEntry entry;
+        if (g_cache_session->lookup(target_func.address, target_func.name, entry)) {
+            std::cout << entry.output;
+            return true;
+        }
+    }
+
+    // Initialize disassembler
+    if (!dis.init(elf.is_64bit(), elf.is_little_endian())) {
+        return false;
+    }
+
+    std::ostringstream captured;
+    std::streambuf* old_buffer = std::cout.rdbuf(captured.rdbuf());
+    bool result = false;
+    if (is_hex_address(target)) {
+        uint64_t addr = parse_address(target);
+        result = dis.disassemble_function(addr, elf);
+    } else {
+        result = dis.disassemble_function(target, elf);
+    }
+    std::cout.rdbuf(old_buffer);
+    std::cout << captured.str();
+    if (result && g_cache_session && have_target) {
+        g_cache_session->store(target_func.address, target_func.name, captured.str());
+    }
+    return result;
 }
 
 void cmd_xrefs(ElfParser& elf, Disassembler& dis, const std::string& target) {
@@ -592,6 +633,7 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
         
         if (!input.empty()) {
             add_to_history(input);
+            if (g_cache_session) g_cache_session->record_command(input);
         }
         
         if (!execute_command(elf, input)) {
@@ -720,6 +762,9 @@ int main(int argc, char* argv[]) {
     if (!elf.load(binary)) {
         return 1;
     }
+
+    CacheSession cache(binary, BLEAK_VERSION);
+    g_cache_session = &cache;
     
     // Interactive mode
     if (interactive) {
@@ -729,6 +774,9 @@ int main(int argc, char* argv[]) {
     
     // Command mode (original functionality)
     std::string command = argv[2];
+    std::string command_text = command;
+    for (int i = 3; i < argc; ++i) command_text += " " + std::string(argv[i]);
+    cache.record_command(command_text);
     Color::CommandGuard command_guard(command);
     
     if (command == "info") {
