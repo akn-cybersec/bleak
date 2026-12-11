@@ -6,11 +6,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
-BINARY="/usr/bin/binja"
-MANPAGE="/usr/share/man/man1/binja.1"
-DOCDIR="/usr/share/doc/binja"
+BINARY="/usr/bin/bleak"
+MANPAGE="/usr/share/man/man1/bleak.1"
+DOCDIR="/usr/share/doc/bleak"
 
-echo -e "\033[0;31m[REMOVE]\033[0m Uninstalling binja..."
+echo -e "\033[0;31m[REMOVE]\033[0m Uninstalling bleak..."
 
 # Remove binary
 if [ -f "$BINARY" ]; then
@@ -33,5 +33,5 @@ if [ -d "$DOCDIR" ]; then
 fi
 
 echo ""
-echo -e "\033[0;32m✓ binja uninstalled successfully!\033[0m"
+echo -e "\033[0;32m✓ bleak uninstalled successfully!\033[0m"
 echo ""

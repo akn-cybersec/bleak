@@ -1,4 +1,4 @@
-# binja - ELF Binary Analysis and Patching Tool
+# bleak - ELF Binary Analysis and Patching Tool
 
 ```
 ██████╗ ██╗███╗   ██╗     ██╗ █████╗
@@ -10,7 +10,7 @@
    ELF Binary Analysis & Patching Tool
 ```
 
-binja is a focused command-line tool for static analysis and patching of ELF binaries. It provides manual ELF parsing, Capstone-powered disassembly, cross-reference scanning, ROP gadget discovery, and patching utilities via an interactive REPL or single-command invocation.
+bleak is a focused command-line tool for static analysis and patching of ELF binaries. It provides manual ELF parsing, Capstone-powered disassembly, cross-reference scanning, ROP gadget discovery, and patching utilities via an interactive REPL or single-command invocation.
 
 ---
 
@@ -41,32 +41,32 @@ binja is a focused command-line tool for static analysis and patching of ELF bin
 ```bash
 # Clone and build (no root needed to build)
 git clone https://github.com/akn-cybersec/binja
-cd binja
+cd bleak
 make
 
-# Optional: install system-wide so 'binja' works from anywhere
+# Optional: install system-wide so 'bleak' works from anywhere
 chmod +x scripts/install.sh
 ./scripts/install.sh
 
 # Run
-binja ./target_binary            # if installed
-./binja ./target_binary          # from the build directory
+bleak ./target_binary            # if installed
+./bleak ./target_binary          # from the build directory
 
 # One-shot commands
-./binja ./target_binary info
-./binja ./target_binary disas main
-./binja ./target_binary strings 6
+./bleak ./target_binary info
+./bleak ./target_binary disas main
+./bleak ./target_binary strings 6
 ```
 
 Common workflow example:
 
 ```
-binja> info
-binja> functions
-binja> disas vuln_func
-binja> xrefs 0x401234
-binja> patch 0x401200 9090
-binja> rop find --ret
+bleak> info
+bleak> functions
+bleak> disas vuln_func
+bleak> xrefs 0x401234
+bleak> patch 0x401200 9090
+bleak> rop find --ret
 ```
 
 ---
@@ -81,11 +81,11 @@ binja> rop find --ret
 | Binary patching | In-memory and on-disk patching with automatic `.bak` backup creation |
 | Protection analysis | Detects NX, PIE, stack canary (symbol-based), and RELRO (none/full) |
 | String extraction | Extracts printable strings from `.rodata` and `.data` |
-| Interactive REPL | Persistent command history stored in `.binja_history` |
+| Interactive REPL | Persistent command history stored in `.bleak_history` |
 | ROP gadget finder | Scans executable sections for gadgets (e.g. `ret`, `syscall`) with filtering options and Python exploit export |
 | Hexdump | Hex and ASCII dump of any section with optional offset and length |
 | Section/segment listing | Lists ELF sections and program headers with flags and permissions |
-| Version info | `binja --version` reports the release version, git commit, and build timestamp |
+| Version info | `bleak --version` reports the release version, git commit, and build timestamp |
 
 ---
 
@@ -116,7 +116,7 @@ git clone https://github.com/capstone-engine/capstone
 cd capstone && ./make.sh && sudo make install
 ```
 
-### Build binja
+### Build bleak
 
 ```bash
 # Optimized release build (no root required)
@@ -138,30 +138,30 @@ make help
 
 Note: `make debug` sets `-g -O0 -DDEBUG` in addition to the release flags. To enable sanitizers, add `-fsanitize=address,undefined` to `DEBUG_FLAGS` in the Makefile.
 
-The resulting binary is `./binja` in the project root. Object files are placed under `build/`. You can run `./binja` directly from the root, or use `./scripts/install.sh` to make the installer executable and run the project install script, which copies it to `/usr/bin`.
+The resulting binary is `./bleak` in the project root. Object files are placed under `build/`. You can run `./bleak` directly from the root, or use `./scripts/install.sh` to make the installer executable and run the project install script, which copies it to `/usr/bin`.
 
-If you have previously installed binja to a different prefix, remove the old binary first to avoid one copy silently shadowing the other on your `PATH`:
+If you have previously installed bleak to a different prefix, remove the old binary first to avoid one copy silently shadowing the other on your `PATH`:
 
 ```bash
-which -a binja
-sudo rm /path/to/old/binja
+which -a bleak
+sudo rm /path/to/old/bleak
 ```
 
 ---
 
 ## Usage
 
-binja supports two operating modes: interactive REPL and single-command (non-interactive) mode.
+bleak supports two operating modes: interactive REPL and single-command (non-interactive) mode.
 
 ### Interactive Mode
 
 Start the REPL by supplying a target binary:
 
 ```bash
-./binja ./target_binary
+./bleak ./target_binary
 ```
 
-The REPL records commands to `.binja_history` in the current working directory. The in-session `history` command displays the recent session commands by index; timestamps are stored in the on-disk history file.
+The REPL records commands to `.bleak_history` in the current working directory. The in-session `history` command displays the recent session commands by index; timestamps are stored in the on-disk history file.
 
 Signal handling: `Ctrl+C` does not exit the REPL; use `exit`, `quit`, `Ctrl+D`, or an empty line to leave.
 
@@ -170,10 +170,10 @@ Signal handling: `Ctrl+C` does not exit the REPL; use `exit`, `quit`, `Ctrl+D`, 
 Run a single command non-interactively for scripting and automation:
 
 ```bash
-./binja ./binary info
-./binja ./binary functions
-./binja ./binary disas main
-./binja ./binary strings 6
+./bleak ./binary info
+./bleak ./binary functions
+./bleak ./binary disas main
+./bleak ./binary strings 6
 ```
 
 Note: `hexdump`, `sections`, and `segments` are currently available only in interactive mode.
@@ -193,7 +193,7 @@ Key commands:
 - `patch <address> <hex_bytes>`: Overwrite bytes at a virtual address; creates a `.bak` backup before the first write.
 - `strings [min_len]`: Extract printable strings from `.rodata` and `.data` (default minimum length: 4).
 - `rop find [--ret] [--syscall]`: Search executable sections for ROP gadgets matching the given filters.
-- `version`: Print the current version and build info (same as `binja --version`).
+- `version`: Print the current version and build info (same as `bleak --version`).
 
 Warning: patches are written to disk immediately. The `.bak` file is created before the first write and should be kept until the patched binary has been validated.
 
@@ -204,35 +204,35 @@ Warning: patches are written to disk immediately. The `.bak` file is created bef
 1. Reconnaissance and analysis:
 
 ```bash
-./binja ./challenge
-binja> info
-binja> sections
-binja> segments
-binja> functions
-binja> strings 5
-binja> rop find --ret
+./bleak ./challenge
+bleak> info
+bleak> sections
+bleak> segments
+bleak> functions
+bleak> strings 5
+bleak> rop find --ret
 ```
 
 2. Identify a vulnerable function and trace callers:
 
 ```
-binja> functions
-binja> disas vuln
-binja> xrefs 0x4011a4
+bleak> functions
+bleak> disas vuln
+bleak> xrefs 0x4011a4
 ```
 
 ---
 
 ## Architecture and Internals
 
-binja consists of five primary modules: `main` (CLI and REPL), `elf_parser` (manual ELF parsing), `disassembler` (Capstone wrapper and xref scanning), `patcher` (file writes and backups), and `rop_finder` (gadget scanning, filtering, and chain/export helpers). ELF structures are read directly from the memory-mapped file; disassembly uses the Capstone C API. Patching performs virtual-to-file offset translation by walking `PT_LOAD` segments and writes bytes via standard stream I/O.
+bleak consists of five primary modules: `main` (CLI and REPL), `elf_parser` (manual ELF parsing), `disassembler` (Capstone wrapper and xref scanning), `patcher` (file writes and backups), and `rop_finder` (gadget scanning, filtering, and chain/export helpers). ELF structures are read directly from the memory-mapped file; disassembly uses the Capstone C API. Patching performs virtual-to-file offset translation by walking `PT_LOAD` segments and writes bytes via standard stream I/O.
 
 ---
 
 ## Project Structure
 
 ```
-binja/
+bleak/
 ├── src/          (C++ sources and headers)
 ├── scripts/      (install.sh, uninstall.sh)
 ├── tests/        (test.c)
@@ -252,15 +252,15 @@ The project follows a simple `MAJOR.MINOR` scheme recorded in the `VERSION` file
 Check the current version:
 
 ```bash
-binja --version
+bleak --version
 # or
-binja -v
+bleak -v
 ```
 
 Example output:
 
 ```
-binja 1.1 (4df5d3a-2026-08-13T10:12:00Z)
+bleak 1.1 (4df5d3a-2026-08-13T10:12:00Z)
 ```
 
 To release a new version, update `VERSION` and commit it alongside your other changes:
@@ -282,13 +282,13 @@ make clean
 make
 chmod +x scripts/install.sh
 ./scripts/install.sh
-binja --version
+bleak --version
 ```
 
-If `binja --version` does not show the expected version or commit hash, check for a stale binary earlier in your `PATH`:
+If `bleak --version` does not show the expected version or commit hash, check for a stale binary earlier in your `PATH`:
 
 ```bash
-which -a binja
+which -a bleak
 ```
 
 If more than one path is listed, the first one is what actually runs. Remove or update the outdated copy so only the current install remains.
@@ -314,16 +314,16 @@ If more than one path is listed, the first one is what actually runs. Remove or 
 Common issues and remedies:
 
 - `Cannot resolve address 0x...`: Verify the address with `segments`; ensure the address falls within a `PT_LOAD` segment and that PIE/ASLR considerations are addressed.
-- Missing Capstone: run `ldd ./binja` and ensure `libcapstone.so` resolves, or install `libcapstone-dev`.
+- Missing Capstone: run `ldd ./bleak` and ensure `libcapstone.so` resolves, or install `libcapstone-dev`.
 - Permission denied when patching: ensure the target file is writable (`chmod u+w ./target`).
-- `.binja_history` not updating: run binja from a writable directory.
-- Colors or version info look wrong after an update: run `which -a binja` to check for a stale binary shadowing the current one, then see Upgrading above.
+- `.bleak_history` not updating: run bleak from a writable directory.
+- Colors or version info look wrong after an update: run `which -a bleak` to check for a stale binary shadowing the current one, then see Upgrading above.
 
 ---
 
 ## Comparison to Other Tools
 
-binja is a lightweight CLI utility intended for quick static analysis and patching workflows (for example, CTFs or exploit development). It is not a replacement for full-featured reverse engineering platforms such as Ghidra, Binary Ninja, or radare2.
+bleak is a lightweight CLI utility intended for quick static analysis and patching workflows (for example, CTFs or exploit development). It is not a replacement for full-featured reverse engineering platforms such as Ghidra, Binary Ninja, or radare2.
 
 ---
 
@@ -337,7 +337,7 @@ Planned or suitable first issues include partial-RELRO detection, GOT/PLT table 
 
 ## Security Notice
 
-Do not use binja to analyze or modify binaries without authorization. The tool is intended for security research, CTFs, and authorized reverse engineering work. The authors are not responsible for misuse.
+Do not use bleak to analyze or modify binaries without authorization. The tool is intended for security research, CTFs, and authorized reverse engineering work. The authors are not responsible for misuse.
 
 ---
 

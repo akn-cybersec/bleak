@@ -1,5 +1,5 @@
-# Binja binary
-binja
+# Bleak binary
+bleak
 
 # Object files
 *.o
@@ -13,7 +13,7 @@ build/
 *.backup
 
 # History file
-.binja_history
+.bleak_history
 
 # Debug files
 *.dSYM/
@@ -41,8 +41,8 @@ test
 test2
 test3
 test_*
-test_binja
-test_binja_*
+test_bleak
+test_bleak_*
 *.stripped
 
 # Compiled test files

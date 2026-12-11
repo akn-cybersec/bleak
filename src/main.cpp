@@ -57,21 +57,21 @@ namespace Color {
     };
 }
 
-// Stamped at build time via -DBINJA_VERSION / -DBINJA_BUILD_INFO in the Makefile.
+// Stamped at build time via -DBLEAK_VERSION / -DBLEAK_BUILD_INFO in the Makefile.
 // Falls back to these defaults if built without the Makefile (e.g. a raw g++ invocation),
-// so `binja --version` always prints something useful for debugging stale installs.
-#ifndef BINJA_VERSION
-#define BINJA_VERSION "dev"
+// so `bleak --version` always prints something useful for debugging stale installs.
+#ifndef BLEAK_VERSION
+#define BLEAK_VERSION "dev"
 #endif
-#ifndef BINJA_BUILD_INFO
-#define BINJA_BUILD_INFO "unknown-build"
+#ifndef BLEAK_BUILD_INFO
+#define BLEAK_BUILD_INFO "unknown-build"
 #endif
 
 // Global for signal handling
 ElfParser* g_current_elf = nullptr;
 
 // History file
-const std::string HISTORY_FILE = ".binja_history";
+const std::string HISTORY_FILE = ".bleak_history";
 std::vector<std::string> command_history;
 size_t history_index = 0;
 
@@ -332,7 +332,7 @@ void cmd_history() {
 }
 
 void print_interactive_help() {
-    std::cout << "\n=== BINJA Interactive Mode Commands ===\n"
+    std::cout << "\n=== BLEAK Interactive Mode Commands ===\n"
               << "  info                              - Show ELF information\n"
               << "  functions                         - List all functions\n"
               << "  strings [min_len]                 - Print strings (default 4)\n"
@@ -344,12 +344,12 @@ void print_interactive_help() {
               << "  segments                          - List program segments\n"
               << "  rop find [--pop|--syscall|--mov]  - Find ROP gadgets\n"
               << "  rop export <addrs> <file>         - Export ROP chain\n"
-              << "  version                           - Show binja version/build info\n"
+              << "  version                           - Show bleak version/build info\n"
               << "  help                              - Show this help\n"
               << "  history                           - Show command history\n"
               << "  !<n>                              - Repeat command n from history\n"
               << "  !!                                - Repeat last command\n"
-              << "  exit / quit / Ctrl+D              - Exit binja\n"
+              << "  exit / quit / Ctrl+D              - Exit bleak\n"
               << "=====================================\n\n";
 }
 
@@ -403,7 +403,7 @@ void add_to_history(const std::string& cmd) {
 
 std::string get_input() {
     std::string input;
-    const char* prompt = "binja> ";
+    const char* prompt = "bleak> ";
 
     std::cout << Color::BOLD << Color::BLUE << prompt << Color::RESET;
     std::cout.flush();
@@ -418,7 +418,7 @@ std::string get_input() {
 void signal_handler(int sig) {
     if (sig == SIGINT) {
         std::cout << "\n" << Color::YELLOW << "Type 'exit' to quit" << Color::RESET << "\n";
-        std::cout << Color::BOLD << Color::BLUE << "binja> " << Color::RESET;
+        std::cout << Color::BOLD << Color::BLUE << "bleak> " << Color::RESET;
         std::cout.flush();
     }
 }
@@ -571,7 +571,7 @@ bool execute_command(ElfParser& elf, const std::string& input) {
 
 void interactive_mode(ElfParser& elf, const std::string& binary_name) {
     std::cout << "\n" << Color::BOLD << Color::CYAN << "╔════════════════════════╗\n";
-    std::cout << "║         BINJA          ║\n";
+    std::cout << "║         BLEAK          ║\n";
     std::cout << "╚════════════════════════╝" << Color::RESET << "\n";
     std::cout << Color::BOLD << Color::BLUE << "Binary: " << Color::RESET << binary_name << "\n";
     std::cout << Color::DIM << "Type 'help' for available commands, 'exit' to quit" << Color::RESET << "\n\n";
@@ -603,7 +603,7 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
 }
 
 void print_version() {
-    std::cout << Color::BOLD << Color::GREEN << "binja " << BINJA_VERSION << Color::RESET << " (" << BINJA_BUILD_INFO << ")\n";
+    std::cout << Color::BOLD << Color::GREEN << "bleak " << BLEAK_VERSION << Color::RESET << " (" << BLEAK_BUILD_INFO << ")\n";
 }
 
 void print_usage(const char* progname) {
@@ -700,7 +700,7 @@ void cmd_rop_export(ElfParser& elf, Disassembler& dis,
 }
 int main(int argc, char* argv[]) {
     // Handle --version / -v first so it works with no binary argument at all.
-    // This is the fastest way to confirm which binja binary/build is actually
+    // This is the fastest way to confirm which bleak binary/build is actually
     // running, e.g. when PATH has multiple installs shadowing each other.
     if (argc >= 2 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-v")) {
         print_version();

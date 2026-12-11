@@ -1,4 +1,4 @@
-// test_binja.c - Comprehensive test binary for binja analysis tool
+// test_bleak.c - Comprehensive test binary for bleak analysis tool
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +23,7 @@ void print_flag(void);
 // Secret function - should be found by xrefs
 void secret_function(void) {
     printf("[SECRET] You found the secret function!\n");
-    printf("[SECRET] Flag: BINJA{S3cr3t_Funct10n_D1sc0v3r3d}\n");
+    printf("[SECRET] Flag: BLEAK{S3cr3t_Funct10n_D1sc0v3r3d}\n");
 }
 
 // Win function - target for patching examples
@@ -67,9 +67,9 @@ int calculate_sum(int a, int b, int c, int d) {
 void print_flag(void) {
     printf("\n");
     printf("╔══════════════════════════════════════════════════════╗\n");
-    printf("║                    BINJA TEST FLAG                   ║\n");
+    printf("║                    BLEAK TEST FLAG                   ║\n");
     printf("║                                                      ║\n");
-    printf("║   BINJA{ELF_Analyzer_Parsing_Disassembly_Patching}   ║\n");
+    printf("║   BLEAK{ELF_Analyzer_Parsing_Disassembly_Patching}   ║\n");
     printf("║                                                      ║\n");
     printf("╚══════════════════════════════════════════════════════╝\n");
     printf("\n");
@@ -99,7 +99,7 @@ int main(int argc, char *argv[]) {
     
     printf("\n");
     printf("═══════════════════════════════════════════════════════\n");
-    printf("         BINJA TEST BINARY - REVERSE ENGINEERING       \n");
+    printf("         BLEAK TEST BINARY - REVERSE ENGINEERING       \n");
     printf("═══════════════════════════════════════════════════════\n");
     printf("\n");
     
@@ -140,7 +140,7 @@ int main(int argc, char *argv[]) {
     while(1) {
         printf("\n");
         printf("┌─────────────────────────────────────────────────┐\n");
-        printf("│              BINJA TEST MENU                    │\n");
+        printf("│              BLEAK TEST MENU                    │\n");
         printf("├─────────────────────────────────────────────────┤\n");
         printf("│ 1. Call win_function()                          │\n");
         printf("│ 2. Call secret_function()                       │\n");

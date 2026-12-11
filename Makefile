@@ -9,11 +9,11 @@ VERSION := $(shell cat VERSION 2>/dev/null | tr -d '[:space:]' || echo 0.0.0)
 GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-CXXFLAGS += -DBINJA_VERSION=\"$(VERSION)\"
-CXXFLAGS += -DBINJA_BUILD_INFO=\"$(GIT_HASH)-$(BUILD_DATE)\"
+CXXFLAGS += -DBLEAK_VERSION=\"$(VERSION)\"
+CXXFLAGS += -DBLEAK_BUILD_INFO=\"$(GIT_HASH)-$(BUILD_DATE)\"
 
 # Target and sources
-TARGET = binja
+TARGET = bleak
 SRC_DIR = src
 BUILD_DIR = build
 
@@ -58,18 +58,18 @@ clean:
 # Help
 help:
 	@echo "$(BLUE)╔════════════════════════════════════════════════════════╗$(RESET)"
-	@echo "$(BLUE)║$(RESET)          $(GREEN)binja Build System$(RESET)                    $(BLUE)║$(RESET)"
+	@echo "$(BLUE)║$(RESET)          $(GREEN)bleak Build System$(RESET)                    $(BLUE)║$(RESET)"
 	@echo "$(BLUE)╚════════════════════════════════════════════════════════╝$(RESET)"
 	@echo ""
 	@echo "$(YELLOW)Targets:$(RESET)"
-	@echo "  $(GREEN)all$(RESET)          - Build binja (default)"
+	@echo "  $(GREEN)all$(RESET)          - Build bleak (default)"
 	@echo "  $(GREEN)debug$(RESET)        - Build with debug symbols"
 	@echo "  $(GREEN)clean$(RESET)        - Remove build artifacts"
 	@echo "  $(GREEN)help$(RESET)         - Show this help"
 	@echo ""
 	@echo "$(YELLOW)Examples:$(RESET)"
-	@echo "  $(BLUE)make$(RESET)                 # Build binja"
+	@echo "  $(BLUE)make$(RESET)                 # Build bleak"
 	@echo "  $(BLUE)make debug$(RESET)          # Build debug version"
 	@echo "  $(BLUE)make clean$(RESET)          # Clean build artifacts"
-	@echo "  $(BLUE)sudo ./scripts/install.sh$(RESET)   # Install binja"
+	@echo "  $(BLUE)sudo ./scripts/install.sh$(RESET)   # Install bleak"
 	@echo ""
