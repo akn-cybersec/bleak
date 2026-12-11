@@ -3,18 +3,25 @@
 #include "patcher.h"
 #include "rop_finder.h"
 #include "cache.h"
+#include "third_party/nlohmann/json.hpp"
 #include <iostream>
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <chrono>
 #include <ctime>
+#include <memory>
 #include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <cstring>
 #include <cstdlib>
+#include <readline/history.h>
+#include <readline/readline.h>
 
 
 // -----------------------------------------------------------------------------
@@ -68,32 +75,36 @@ namespace Color {
 #ifndef BLEAK_BUILD_INFO
 #define BLEAK_BUILD_INFO "unknown-build"
 #endif
+#ifndef BLEAK_DECOMPILER_VERSION
+#define BLEAK_DECOMPILER_VERSION "10.0.8"
+#endif
 
 // Global for signal handling
 ElfParser* g_current_elf = nullptr;
 CacheSession* g_cache_session = nullptr;
 
 // History file
-const std::string HISTORY_FILE = ".bleak_history";
 std::vector<std::string> command_history;
-size_t history_index = 0;
+volatile sig_atomic_t readline_interrupted = 0;
 
 // Function prototypes
 // Function prototypes
 void print_usage(const char* progname);
 void print_version();
 void print_interactive_help();
-void save_to_history(const std::string& cmd);
+void save_history();
 void load_history();
 void add_to_history(const std::string& cmd);
 std::string get_input();
 void signal_handler(int sig);
+void signal_handler(int sig);
 
 // Command handlers (implementations)
 void cmd_info(ElfParser& elf);
-void cmd_functions(ElfParser& elf);
+void cmd_functions(ElfParser& elf, bool all = false);
 void cmd_strings(ElfParser& elf, size_t min_len);
 bool cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target);
+int cmd_decompile(ElfParser& elf, const std::string& target);
 void cmd_xrefs(ElfParser& elf, Disassembler& dis, const std::string& target);
 void cmd_patch(ElfParser& elf, const std::string& target, const std::string& hex_bytes);
 void cmd_hexdump(ElfParser& elf, const std::string& section, size_t offset, size_t length);
@@ -126,8 +137,8 @@ void cmd_info(ElfParser& elf) {
     std::cout << "RELRO: " << info.protections.relro << "\n";
 }
 
-void cmd_functions(ElfParser& elf) {
-    std::vector<Symbol> functions = elf.get_functions();
+void cmd_functions(ElfParser& elf, bool all) {
+    std::vector<Symbol> functions = all ? elf.get_functions() : elf.get_user_defined_functions();
     
     if (functions.empty()) {
         std::cout << Color::YELLOW << "No functions found (binary may be stripped)" << Color::RESET << "\n";
@@ -224,6 +235,169 @@ bool cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target) {
         g_cache_session->store(target_func.address, target_func.name, captured.str());
     }
     return result;
+}
+
+namespace {
+
+std::string shell_quote(const std::string& value) {
+    std::string quoted = "'";
+    for (char c : value) {
+        if (c == '\'') quoted += "'\\''";
+        else quoted += c;
+    }
+    quoted += "'";
+    return quoted;
+}
+
+std::filesystem::path bleak_root() {
+    char executable[4096];
+    ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    if (length <= 0) return {};
+    executable[length] = '\0';
+    return std::filesystem::path(executable).parent_path();
+}
+
+bool run_decompiler(const std::filesystem::path& interpreter,
+                   const std::filesystem::path& script,
+                   const std::string& binary,
+                   const std::string& target,
+                   std::string& stdout_text,
+                   int& exit_status) {
+    std::string command = shell_quote(interpreter.string()) + " " + shell_quote(script.string()) +
+                          " --binary " + shell_quote(binary) + " --function " + shell_quote(target);
+    FILE* pipe = popen(command.c_str(), "r");
+    if (pipe == nullptr) return false;
+
+    char buffer[4096];
+    while (fgets(buffer, sizeof(buffer), pipe) != nullptr) stdout_text += buffer;
+    exit_status = pclose(pipe);
+    return true;
+}
+
+} // namespace
+
+int cmd_decompile(ElfParser& elf, const std::string& target) {
+    (void)elf;
+    const char* script_env = std::getenv("BLEAK_DECOMPILE_SCRIPT");
+    const char* python_env = std::getenv("BLEAK_PYTHON");
+    const bool debug = std::getenv("BLEAK_DEBUG") != nullptr;
+    struct DecompilerCandidate {
+        std::filesystem::path interpreter;
+        std::filesystem::path script;
+        const char* source;
+    };
+    std::vector<DecompilerCandidate> candidates;
+
+    if (script_env && *script_env && python_env && *python_env) {
+        candidates.push_back({python_env, script_env, "environment"});
+    } else {
+        candidates.push_back({
+            "/usr/lib/bleak/venv/bin/python",
+            "/usr/lib/bleak/bleak_decompile.py",
+            "system"
+        });
+
+        std::filesystem::path executable_root = bleak_root();
+        if (executable_root != "/usr/bin" && executable_root != "/usr/local/bin") {
+            candidates.push_back({
+                executable_root / "python" / ".venv" / "bin" / "python",
+                executable_root / "python" / "bleak_decompile.py",
+                "repo"
+            });
+        }
+    }
+
+    if (debug) {
+        std::cerr << "bleak decompile: candidates (in order):\n";
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            std::cerr << "  [" << i << "] " << candidates[i].source
+                      << ": python=" << candidates[i].interpreter
+                      << ", script=" << candidates[i].script << "\n";
+        }
+    }
+
+    std::filesystem::path interpreter;
+    std::filesystem::path script;
+    const char* selected_source = nullptr;
+    for (const DecompilerCandidate& candidate : candidates) {
+        if (std::filesystem::is_regular_file(candidate.interpreter) &&
+            std::filesystem::is_regular_file(candidate.script)) {
+            interpreter = candidate.interpreter;
+            script = candidate.script;
+            selected_source = candidate.source;
+            break;
+        }
+    }
+
+    if (selected_source == nullptr) {
+        std::cerr << "Error: Decompiler backend not found. Candidates:\n";
+        for (const DecompilerCandidate& candidate : candidates) {
+            std::cerr << "  python=" << candidate.interpreter
+                      << ", script=" << candidate.script << "\n";
+        }
+        return 1;
+    }
+    if (debug) std::cerr << "bleak decompile: using " << selected_source << " backend\n";
+
+    constexpr const char* decompiler_version = BLEAK_DECOMPILER_VERSION;
+    bool address_target = is_hex_address(target);
+    uint64_t requested_address = 0;
+    if (address_target) requested_address = parse_address(target);
+    else {
+        Symbol symbol = elf.find_symbol_by_name(target);
+        if (symbol.address != 0) {
+            address_target = true;
+            requested_address = symbol.address;
+        }
+    }
+
+    // Resolve names to their ELF symbol address so repeated name requests can
+    // use the same cache entry as the equivalent address request.
+    if (address_target && g_cache_session) {
+        DecompileCacheEntry entry;
+        if (g_cache_session->lookup_decompile(requested_address, decompiler_version, entry)) {
+            std::cout << entry.output;
+            return 0;
+        }
+    }
+
+    std::string stdout_text;
+    int exit_status = -1;
+    if (!run_decompiler(interpreter, script, elf.get_filename(), target, stdout_text, exit_status)) {
+        std::cerr << "Error: Could not run decompiler\n";
+        return 1;
+    }
+
+    try {
+        nlohmann::json result = nlohmann::json::parse(stdout_text);
+        if (!result.is_object()) throw std::runtime_error("Decompiler returned non-object JSON");
+        if (result.contains("error")) {
+            std::cerr << "Error: " << result.at("error").get<std::string>() << "\n";
+            return 1;
+        }
+        if (!result.contains("address") || !result.contains("function") ||
+            !result.contains("decompiler_version") || !result.contains("output")) {
+            throw std::runtime_error("Decompiler JSON is missing required fields");
+        }
+
+        std::string address_text = result.at("address").get<std::string>();
+        uint64_t canonical_address = parse_address(address_text);
+        std::string function = result.at("function").get<std::string>();
+        std::string returned_version = result.at("decompiler_version").get<std::string>();
+        std::string output = result.at("output").get<std::string>();
+        if (returned_version != decompiler_version) {
+            std::cerr << "Error: Unsupported decompiler version: " << returned_version << "\n";
+            return 1;
+        }
+        if (g_cache_session) {
+            g_cache_session->store_decompile(canonical_address, function, returned_version, output);
+        }
+        std::cout << output;
+        return (WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0) ? 0 : 1;
+    } catch (const std::exception& error) {
+        std::cerr << "Error: Invalid decompiler response: " << error.what() << "\n";
+        return 1;
+    }
 }
 
 void cmd_xrefs(ElfParser& elf, Disassembler& dis, const std::string& target) {
@@ -378,6 +552,7 @@ void print_interactive_help() {
               << "  functions                         - List all functions\n"
               << "  strings [min_len]                 - Print strings (default 4)\n"
               << "  disas <func|addr>                 - Disassemble function\n"
+              << "  decompile <func|addr>             - Decompile function\n"
               << "  xrefs <addr>                      - Find cross-references\n"
               << "  patch <addr> <hex>                - Patch binary\n"
               << "  hexdump <section> [offset] [len]  - Hex dump section\n"
@@ -394,73 +569,101 @@ void print_interactive_help() {
               << "=====================================\n\n";
 }
 
-void save_to_history(const std::string& cmd) {
-    if (cmd.empty()) return;
-    
-    std::ofstream file(HISTORY_FILE, std::ios::app);
-    if (file) {
-        // Add timestamp
-        auto now = std::chrono::system_clock::now();
-        auto time_t = std::chrono::system_clock::to_time_t(now);
-        file << std::ctime(&time_t) << cmd << "\n---\n";
-        file.close();
+void save_history() {
+    if (!g_cache_session || !g_cache_session->available()) return;
+    write_history(g_cache_session->history_path().c_str());
+}
+
+bool looks_like_history_timestamp(const std::string& line) {
+    return line.size() >= 20 && line[4] == '-' && line[7] == '-' &&
+           line[10] == 'T' && line[13] == ':' && line[16] == ':' && line[19] == 'Z';
+}
+
+void normalize_history_file(const std::string& path) {
+    std::ifstream input(path);
+    if (!input) return;
+
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(input, line)) lines.push_back(line);
+    input.close();
+
+    std::vector<std::string> normalized;
+    bool changed = false;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].empty() && lines[i][0] == '#') {
+            normalized.push_back(lines[i]);
+        } else if (looks_like_history_timestamp(lines[i])) {
+            if (lines[i].size() > 20 && lines[i][20] == ' ') {
+                normalized.push_back("#" + lines[i].substr(0, 20));
+                normalized.push_back(lines[i].substr(21));
+            } else if (i + 1 < lines.size()) {
+                normalized.push_back("#" + lines[i].substr(0, 20));
+                normalized.push_back(lines[++i]);
+            } else {
+                normalized.push_back(lines[i]);
+            }
+            changed = true;
+        } else {
+            normalized.push_back(lines[i]);
+        }
     }
+
+    if (!changed) return;
+    std::ofstream output(path, std::ios::trunc);
+    if (!output) return;
+    for (const auto& entry : normalized) output << entry << "\n";
 }
 
 void load_history() {
-    std::ifstream file(HISTORY_FILE);
-    if (!file) return;
-    
+    using_history();
+    history_write_timestamps = 1;
+    if (g_cache_session && g_cache_session->available()) {
+        const std::string path = g_cache_session->history_path();
+        normalize_history_file(path);
+        read_history(path.c_str());
+    }
+
     command_history.clear();
-    std::string line;
-    bool reading_command = false;
-    std::string cmd;
-    
-    while (std::getline(file, line)) {
-        if (line == "---") {
-            if (!cmd.empty()) {
-                command_history.push_back(cmd);
-                cmd.clear();
-            }
-            reading_command = false;
-        } else if (reading_command) {
-            if (!cmd.empty()) cmd += "\n";
-            cmd += line;
-        } else {
-            // Skip timestamp lines
-            reading_command = true;
+    HIST_ENTRY** entries = history_list();
+    if (entries != nullptr) {
+        for (size_t i = 0; entries[i] != nullptr; ++i) {
+            command_history.emplace_back(entries[i]->line);
         }
     }
-    
-    file.close();
 }
 
 void add_to_history(const std::string& cmd) {
     if (cmd.empty()) return;
+    add_history(cmd.c_str());
+    auto now = std::chrono::system_clock::now();
+    auto timestamp = std::chrono::system_clock::to_time_t(now);
+    std::tm utc{};
+    gmtime_r(&timestamp, &utc);
+    std::ostringstream timestamp_text;
+    timestamp_text << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ");
+    const std::string history_timestamp = "#" + timestamp_text.str();
+    add_history_time(history_timestamp.c_str());
     command_history.push_back(cmd);
-    save_to_history(cmd);
 }
 
 
 std::string get_input() {
-    std::string input;
-    const char* prompt = "bleak> ";
-
-    std::cout << Color::BOLD << Color::BLUE << prompt << Color::RESET;
-    std::cout.flush();
-    
-    if (!std::getline(std::cin, input)) {
-        return "exit";
+    char* line = readline("bleak> ");
+    if (readline_interrupted != 0) {
+        if (line != nullptr) free(line);
+        return {};
     }
-    
+    if (line == nullptr) return "exit";
+    std::string input(line);
+    free(line);
     return input;
 }
 
 void signal_handler(int sig) {
     if (sig == SIGINT) {
-        std::cout << "\n" << Color::YELLOW << "Type 'exit' to quit" << Color::RESET << "\n";
-        std::cout << Color::BOLD << Color::BLUE << "bleak> " << Color::RESET;
-        std::cout.flush();
+        readline_interrupted = 1;
+        rl_done = 1;
     }
 }
 
@@ -515,7 +718,8 @@ bool execute_command(ElfParser& elf, const std::string& input) {
         cmd_info(elf);
     }
     else if (command == "functions") {
-        cmd_functions(elf);
+        std::string option;
+        cmd_functions(elf, (iss >> option) && option == "--all");
     }
     else if (command == "strings") {
         size_t min_len = 4;
@@ -533,6 +737,14 @@ bool execute_command(ElfParser& elf, const std::string& input) {
         }
         Disassembler dis;
         cmd_disas(elf, dis, target);
+    }
+    else if (command == "decompile") {
+        std::string target;
+        if (!(iss >> target)) {
+            std::cerr << Color::RED << "Error: Missing function name or address" << Color::RESET << "\n";
+            return true;
+        }
+        cmd_decompile(elf, target);
     }
     else if (command == "xrefs") {
         std::string target;
@@ -617,14 +829,23 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
     std::cout << Color::BOLD << Color::BLUE << "Binary: " << Color::RESET << binary_name << "\n";
     std::cout << Color::DIM << "Type 'help' for available commands, 'exit' to quit" << Color::RESET << "\n\n";
     
-    // Set signal handler for Ctrl+C
-    signal(SIGINT, signal_handler);
-    
+    rl_initialize();
+    rl_catch_signals = 0;
+    struct sigaction signal_action{};
+    signal_action.sa_handler = signal_handler;
+    sigemptyset(&signal_action.sa_mask);
+    sigaction(SIGINT, &signal_action, nullptr);
     load_history();
     g_current_elf = &elf;
     
     while (true) {
         std::string input = get_input();
+
+        if (readline_interrupted != 0) {
+            readline_interrupted = 0;
+            std::cout << "\n";
+            continue;
+        }
         
         if (input == "exit" || input == "quit" || input.empty()) {
             std::cout << Color::GREEN << "Goodbye!" << Color::RESET << "\n";
@@ -640,7 +861,8 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
             break;
         }
     }
-    
+
+    save_history();
     g_current_elf = nullptr;
 }
 
@@ -659,6 +881,7 @@ void print_usage(const char* progname) {
               << "  functions                     List all function symbols\n"
               << "  strings [min_len]             Print printable strings (default min_len=4)\n"
               << "  disas <function_name|address> Disassemble function\n"
+              << "  decompile <function_name|address> Decompile function\n"
               << "  xrefs <address>               Find cross-references to address\n"
               << "  patch <address> <hex_bytes>   Patch binary at address\n"
               << "  help                          Show this help\n\n"
@@ -668,6 +891,7 @@ void print_usage(const char* progname) {
               << "  " << progname << " vuln info               # Command mode\n"
               << "  " << progname << " vuln                    # Interactive mode\n"
               << "  " << progname << " vuln disas main         # Disassemble main\n"
+              << "  " << progname << " vuln decompile main      # Decompile main\n"
               << "  " << progname << " --version                # Check which build is running\n";
 }
 
@@ -777,13 +1001,14 @@ int main(int argc, char* argv[]) {
     std::string command_text = command;
     for (int i = 3; i < argc; ++i) command_text += " " + std::string(argv[i]);
     cache.record_command(command_text);
-    Color::CommandGuard command_guard(command);
+    std::unique_ptr<Color::CommandGuard> command_guard;
+    if (command != "decompile") command_guard = std::make_unique<Color::CommandGuard>(command);
     
     if (command == "info") {
         cmd_info(elf);
     }
     else if (command == "functions") {
-        cmd_functions(elf);
+        cmd_functions(elf, argc >= 4 && std::string(argv[3]) == "--all");
     }
     else if (command == "strings") {
         size_t min_len = 4;
@@ -799,6 +1024,45 @@ int main(int argc, char* argv[]) {
         }
         Disassembler dis;
         cmd_disas(elf, dis, argv[3]);
+    }
+    else if (command == "decompile") {
+        if (argc < 4) {
+            std::cerr << "Error: Missing function name or address\n";
+            return 1;
+        }
+        return cmd_decompile(elf, argv[3]);
+    }
+    else if (command == "rop") {
+        if (argc < 4) {
+            std::cerr << Color::RED << "Error: Missing ROP subcommand" << Color::RESET << "\n";
+            return 1;
+        }
+
+        Disassembler dis;
+        if (!dis.init(elf.is_64bit(), elf.is_little_endian())) {
+            return 1;
+        }
+
+        std::string subcommand = argv[3];
+        if (subcommand == "find") {
+            std::string args;
+            for (int i = 4; i < argc; ++i) {
+                if (!args.empty()) args += " ";
+                args += argv[i];
+            }
+            cmd_rop_find(elf, dis, args);
+        }
+        else if (subcommand == "export") {
+            if (argc < 6) {
+                std::cerr << Color::RED << "Error: Missing gadget addresses or output filename" << Color::RESET << "\n";
+                return 1;
+            }
+            cmd_rop_export(elf, dis, argv[4], argv[5]);
+        }
+        else {
+            std::cerr << Color::RED << "Error: Unknown ROP subcommand '" << subcommand << "'" << Color::RESET << "\n";
+            return 1;
+        }
     }
     else if (command == "xrefs") {
         if (argc < 4) {

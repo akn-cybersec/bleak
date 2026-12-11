@@ -1,0 +1,6 @@
+nlohmann_json_version=3.11.3
+
+This directory vendors nlohmann/json single-header release v3.11.3.
+License: MIT License. See https://github.com/nlohmann/json/blob/v3.11.3/LICENSE.MIT
+
+The full MIT license text is available at the URL above.

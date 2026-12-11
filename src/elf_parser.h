@@ -172,6 +172,7 @@ public:
     // Symbol access
     std::vector<Symbol> get_symbols();
     std::vector<Symbol> get_functions();
+    std::vector<Symbol> get_user_defined_functions();
     std::vector<Symbol> get_imported_symbols();
     std::vector<Symbol> get_exported_symbols();
     Symbol find_symbol_by_name(const std::string& name);

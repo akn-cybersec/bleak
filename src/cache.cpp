@@ -180,6 +180,10 @@ void CacheSession::report(const std::string& message) const {
     if (m_debug) std::cerr << "bleak cache: " << message << "\n";
 }
 
+std::string CacheSession::history_path() const {
+    return (std::filesystem::path(m_session_dir) / ".bleak_history").string();
+}
+
 bool CacheSession::lookup(uint64_t address, const std::string& function, CacheEntry& entry) const {
     if (!m_available) return false;
     std::ifstream file(std::filesystem::path(m_session_dir) / "functions" / (address_text(address) + ".json"));
@@ -211,6 +215,55 @@ void CacheSession::store(uint64_t address, const std::string& function, const st
     if (error) { report("cannot replace cache entry: " + error.message()); std::filesystem::remove(temporary, error); }
 }
 
+bool CacheSession::lookup_decompile(uint64_t address, const std::string& decompiler_version,
+                                    DecompileCacheEntry& entry) const {
+    if (!m_available) return false;
+    std::filesystem::path path = std::filesystem::path(m_session_dir) / "decompile" /
+                                  (address_text(address) + ".json");
+    std::ifstream file(path);
+    if (!file) return false;
+    std::string json((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (!json_field(json, "address", entry.address) || !json_field(json, "function", entry.function) ||
+        !json_field(json, "tool_version", entry.tool_version) ||
+        !json_field(json, "decompiler_version", entry.decompiler_version) ||
+        !json_field(json, "output", entry.output) || entry.address != address_text(address) ||
+        entry.tool_version != m_tool_version || entry.decompiler_version != decompiler_version) {
+        report("ignored invalid or stale decompile cache entry");
+        return false;
+    }
+    return true;
+}
+
+void CacheSession::store_decompile(uint64_t address, const std::string& function,
+                                   const std::string& decompiler_version,
+                                   const std::string& output) const {
+    if (!m_available) return;
+    std::filesystem::path directory = std::filesystem::path(m_session_dir) / "decompile";
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    if (error) { report("cannot create decompile cache directory: " + error.message()); return; }
+
+    std::filesystem::path path = directory / (address_text(address) + ".json");
+    std::filesystem::path temporary = path.string() + ".tmp";
+    std::ofstream file(temporary, std::ios::trunc);
+    if (!file) { report("cannot write decompile cache entry"); return; }
+    file << "{\"address\":\"" << json_escape(address_text(address)) << "\",\"function\":\""
+         << json_escape(function) << "\",\"tool_version\":\"" << json_escape(m_tool_version)
+         << "\",\"decompiler_version\":\"" << json_escape(decompiler_version)
+         << "\",\"output\":\"" << json_escape(output) << "\"}\n";
+    file.close();
+    if (!file) {
+        report("cannot finish decompile cache entry");
+        std::filesystem::remove(temporary, error);
+        return;
+    }
+    std::filesystem::rename(temporary, path, error);
+    if (error) {
+        report("cannot replace decompile cache entry: " + error.message());
+        std::filesystem::remove(temporary, error);
+    }
+}
+
 void CacheSession::record_command(const std::string& command) const {
     if (!m_available || command.empty()) return;
     std::ofstream file(std::filesystem::path(m_session_dir) / ".bleak_history", std::ios::app);
@@ -219,6 +272,6 @@ void CacheSession::record_command(const std::string& command) const {
     auto timestamp = std::chrono::system_clock::to_time_t(now);
     std::tm utc{};
     gmtime_r(&timestamp, &utc);
-    file << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ") << " " << command << "\n";
+    file << "#" << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ") << "\n" << command << "\n";
     if (!file) report("cannot finish cache history");
 }

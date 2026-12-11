@@ -9,6 +9,7 @@ cd "$REPO_ROOT"
 BINARY="/usr/bin/bleak"
 MANPAGE="/usr/share/man/man1/bleak.1"
 DOCDIR="/usr/share/doc/bleak"
+BACKENDDIR="/usr/lib/bleak"
 
 echo -e "\033[0;31m[REMOVE]\033[0m Uninstalling bleak..."
 
@@ -30,6 +31,12 @@ fi
 if [ -d "$DOCDIR" ]; then
     sudo rm -rf "$DOCDIR"
     echo -e "\033[0;32m[OK]\033[0m Removed $DOCDIR"
+fi
+
+# Remove decompile backend
+if [ -d "$BACKENDDIR" ]; then
+    sudo rm -rf "$BACKENDDIR"
+    echo -e "\033[0;32m[OK]\033[0m Removed $BACKENDDIR"
 fi
 
 echo ""

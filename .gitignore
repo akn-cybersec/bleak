@@ -64,3 +64,6 @@ Thumbs.db
 
 # local planning notes
 TODO/
+
+# Python virtual environment
+python/.venv/

@@ -397,6 +397,21 @@ std::vector<Symbol> ElfParser::get_functions() {
     return functions;
 }
 
+std::vector<Symbol> ElfParser::get_user_defined_functions() {
+    std::vector<Symbol> all_syms = get_symbols();
+    std::vector<Symbol> functions;
+
+    for (const auto& sym : all_syms) {
+        if (sym.type != "FUNC" || sym.shndx == 0 || sym.address == 0 ||
+            sym.shndx >= m_ehdr->e_shnum ||
+            (m_shdr[sym.shndx].sh_flags & SHF_EXECINSTR) == 0) {
+            continue;
+        }
+        functions.push_back(sym);
+    }
+    return functions;
+}
+
 std::vector<std::string> ElfParser::get_strings(size_t min_len) {
     std::vector<std::string> strings;
     const char* sections[] = {".rodata", ".data"};
