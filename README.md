@@ -40,7 +40,7 @@ bleak is a focused command-line tool for static analysis and patching of ELF bin
 
 ```bash
 # Clone and build (no root needed to build)
-git clone https://github.com/akn-cybersec/binja
+git clone https://github.com/akn-cybersec/bleak
 cd bleak
 make
 
