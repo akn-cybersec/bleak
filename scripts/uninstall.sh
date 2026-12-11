@@ -2,6 +2,10 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
+
 BINARY="/usr/bin/binja"
 MANPAGE="/usr/share/man/man1/binja.1"
 DOCDIR="/usr/share/doc/binja"

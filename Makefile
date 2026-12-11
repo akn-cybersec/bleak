@@ -1,6 +1,6 @@
 # Compiler and flags
 CXX = g++
-CXXFLAGS = -std=c++17 -Wall -Wextra -O2
+CXXFLAGS = -std=c++17 -Wall -Wextra -O2 -Isrc
 DEBUG_FLAGS = -g -O0 -DDEBUG
 LDFLAGS = -lcapstone
 
@@ -14,10 +14,12 @@ CXXFLAGS += -DBINJA_BUILD_INFO=\"$(GIT_HASH)-$(BUILD_DATE)\"
 
 # Target and sources
 TARGET = binja
+SRC_DIR = src
+BUILD_DIR = build
 
-SOURCES = main.cpp elf_parser.cpp disassembler.cpp patcher.cpp rop_finder.cpp
-OBJECTS = $(SOURCES:.cpp=.o)
-HEADERS = elf_parser.h disassembler.h patcher.h rop_finder.h
+SOURCES = $(SRC_DIR)/main.cpp $(SRC_DIR)/elf_parser.cpp $(SRC_DIR)/disassembler.cpp $(SRC_DIR)/patcher.cpp $(SRC_DIR)/rop_finder.cpp
+OBJECTS = $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(SOURCES))
+HEADERS = $(SRC_DIR)/elf_parser.h $(SRC_DIR)/disassembler.h $(SRC_DIR)/patcher.h $(SRC_DIR)/rop_finder.h
 
 # Colors
 RED = \033[0;31m
@@ -37,9 +39,12 @@ $(TARGET): $(OBJECTS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 # Compile
-%.o: %.cpp $(HEADERS)
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp $(HEADERS) | $(BUILD_DIR)
 	@echo "$(BLUE)[CXX]$(RESET) Compiling $<"
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
 
 # Debug build
 debug: CXXFLAGS += $(DEBUG_FLAGS)
@@ -48,7 +53,7 @@ debug: clean $(TARGET)
 # Clean
 clean:
 	@echo "$(YELLOW)[CLEAN]$(RESET) Removing object files and binary"
-	rm -f $(OBJECTS) $(TARGET)
+	rm -rf $(BUILD_DIR) $(TARGET)
 
 # Help
 help:
@@ -66,5 +71,5 @@ help:
 	@echo "  $(BLUE)make$(RESET)                 # Build binja"
 	@echo "  $(BLUE)make debug$(RESET)          # Build debug version"
 	@echo "  $(BLUE)make clean$(RESET)          # Clean build artifacts"
-	@echo "  $(BLUE)sudo ./install.sh$(RESET)   # Install binja"
+	@echo "  $(BLUE)sudo ./scripts/install.sh$(RESET)   # Install binja"
 	@echo ""

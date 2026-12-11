@@ -5,6 +5,9 @@ binja
 *.o
 *.obj
 
+# Build directory
+build/
+
 # Backup files
 *.bak
 *.backup
