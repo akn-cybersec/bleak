@@ -61,5 +61,5 @@ Thumbs.db
 *.gcno
 *.gcov
 
-# local planning notes, never commit
+# local planning notes
 TODO/
