@@ -21,6 +21,8 @@ bleak is a focused command-line tool for static analysis and patching of ELF bin
 - Installation and Build
 - Usage
 - Command Reference
+- Decompilation
+- Cache
 - Examples and Workflows
 - Architecture and Internals
 - Project Structure
@@ -55,6 +57,7 @@ bleak ./target_binary            # if installed
 # One-shot commands
 ./bleak ./target_binary info
 ./bleak ./target_binary disas main
+./bleak ./target_binary decompile main
 ./bleak ./target_binary strings 6
 ```
 
@@ -189,6 +192,7 @@ Key commands:
 - `info`: Display ELF metadata (entry point, architecture, endianness, sections, protections).
 - `functions`: List function symbols with addresses and sizes.
 - `disas <name|address>`: Disassemble a named function or an address (targets `.text`).
+- `decompile <name|address>`: Generate C-like pseudocode for a named function or address.
 - `xrefs <address>`: Textual operand match search in `.text` for references to the given address (hex).
 - `patch <address> <hex_bytes>`: Overwrite bytes at a virtual address; creates a `.bak` backup before the first write.
 - `strings [min_len]`: Extract printable strings from `.rodata` and `.data` (default minimum length: 4).
@@ -196,6 +200,28 @@ Key commands:
 - `version`: Print the current version and build info (same as `bleak --version`).
 
 Warning: patches are written to disk immediately. The `.bak` file is created before the first write and should be kept until the patched binary has been validated.
+
+---
+
+## Decompilation
+
+Decompilation generates C-like pseudocode for one function using angr's decompiler. The output is an approximation for analysis and is not compilable source code.
+
+```bash
+./bleak ~/binja-baseline/inputs/test_unstripped decompile main
+```
+
+Decompilation requires Python 3 and the backend installed by `scripts/install.sh`. For development, set `BLEAK_PYTHON` to the Python interpreter and `BLEAK_DECOMPILE_SCRIPT` to the decompiler script. The first run is slower because angr analyzes the function. Stripped binaries generally require an address instead of a function name, and output varies with the compiler and optimization level.
+
+## Cache
+
+Results are stored in `.bleak/<sha256>/` in the current working directory. The cache contains `.bleak_history`, disas entries, and decompile entries. It is keyed by the binary contents (SHA-256), so renaming or copying the binary reuses the cache. Cache entries are invalidated when the tool or decompiler version changes.
+
+To clear the cache, run this in the directory containing it:
+
+```bash
+rm -rf .bleak/
+```
 
 ---
 
@@ -234,8 +260,11 @@ bleak consists of five primary modules: `main` (CLI and REPL), `elf_parser` (man
 ```
 bleak/
 ├── src/          (C++ sources and headers)
+│   └── third_party/ (bundled third-party headers)
 ├── scripts/      (install.sh, uninstall.sh)
 ├── tests/        (test.c)
+├── python/       (decompile backend and requirements)
+├── build/        (compiled object files)
 ├── Makefile
 ├── VERSION
 ├── README.md
