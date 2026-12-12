@@ -80,6 +80,7 @@ bleak> rop find --ret
 |---|---|
 | ELF parsing | Manual header, section, segment, and symbol table parsing (no libelf dependency) |
 | Disassembly | x86 / x86-64 disassembly using the Capstone framework |
+| Decompilation | C-like pseudocode for one function using angr's decompiler |
 | Cross-reference scanning | Scans `.text` for `call`, `jmp`, `mov`, and other branch instructions whose operand text matches a target address |
 | Binary patching | In-memory and on-disk patching with automatic `.bak` backup creation |
 | Protection analysis | Detects NX, PIE, stack canary (symbol-based), and RELRO (none/full) |
