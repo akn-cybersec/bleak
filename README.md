@@ -153,6 +153,32 @@ sudo rm /path/to/old/bleak
 
 ---
 
+## Updating
+
+Pull the latest changes, then run the updater:
+
+```bash
+git pull
+```
+
+```bash
+./scripts/update.sh
+```
+
+The updater builds the new version in the repository first. If the build fails, the installed bleak is not changed. After a successful build, it replaces `/usr/bin/bleak` atomically and leaves the Python backend in `/usr/lib/bleak` alone. It runs `install.sh` only when the Python backend is missing.
+
+If bleak is not installed, `update.sh` runs `install.sh`. If `/usr/bin/bleak` exists but is not a bleak build, the updater refuses and changes nothing.
+
+To uninstall bleak:
+
+```bash
+./scripts/uninstall.sh
+```
+
+The uninstaller removes the installed bleak files only when `/usr/bin/bleak` is a bleak build; it refuses to remove a foreign executable.
+
+---
+
 ## Usage
 
 bleak supports two operating modes: interactive REPL and single-command (non-interactive) mode.
@@ -300,28 +326,6 @@ echo "1.2" > VERSION
 git add VERSION
 git commit -m "Bump version to 2.1"
 ```
-
----
-
-## Upgrading
-
-After pulling changes, always rebuild from a clean state before reinstalling, and confirm the running binary matches what you expect:
-
-```bash
-make clean
-make
-chmod +x scripts/install.sh
-./scripts/install.sh
-bleak --version
-```
-
-If `bleak --version` does not show the expected version or commit hash, check for a stale binary earlier in your `PATH`:
-
-```bash
-which -a bleak
-```
-
-If more than one path is listed, the first one is what actually runs. Remove or update the outdated copy so only the current install remains.
 
 ---
 
