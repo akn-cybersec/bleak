@@ -27,7 +27,6 @@ bleak is a focused command-line tool for static analysis and patching of ELF bin
 - Architecture and Internals
 - Project Structure
 - Versioning
-- Upgrading
 - Limitations
 - Troubleshooting
 - Comparison to Other Tools
@@ -129,7 +128,7 @@ make
 # Debug build
 make debug
 
-# Install using the bundled installer script
+# First-time setup; see Updating below for upgrades
 chmod +x scripts/install.sh
 ./scripts/install.sh
 
@@ -324,7 +323,7 @@ To release a new version, update `VERSION` and commit it alongside your other ch
 ```bash
 echo "1.2" > VERSION
 git add VERSION
-git commit -m "Bump version to 2.1"
+git commit -m "Bump version to 1.2"
 ```
 
 ---
@@ -351,7 +350,7 @@ Common issues and remedies:
 - Missing Capstone: run `ldd ./bleak` and ensure `libcapstone.so` resolves, or install `libcapstone-dev`.
 - Permission denied when patching: ensure the target file is writable (`chmod u+w ./target`).
 - `.bleak_history` not updating: run bleak from a writable directory.
-- Colors or version info look wrong after an update: run `which -a bleak` to check for a stale binary shadowing the current one, then see Upgrading above.
+- Colors or version info look wrong after an update: run `which -a bleak` to check for a stale binary shadowing the current one, then see Updating above.
 
 ---
 
