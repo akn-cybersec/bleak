@@ -4,12 +4,18 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/common.sh"
 cd "$REPO_ROOT"
 
-BINARY="/usr/bin/bleak"
 MANPAGE="/usr/share/man/man1/bleak.1"
 DOCDIR="/usr/share/doc/bleak"
 BACKENDDIR="/usr/lib/bleak"
+
+INSTALL_STATE="$(bleak_install_state)"
+if [ "$INSTALL_STATE" = foreign ]; then
+    echo -e "\033[0;31m[ERROR]\033[0m Refusing to remove foreign executable at $BINARY"
+    exit 1
+fi
 
 echo -e "\033[0;31m[REMOVE]\033[0m Uninstalling bleak..."
 

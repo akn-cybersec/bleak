@@ -4,7 +4,14 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/common.sh"
 cd "$REPO_ROOT"
+
+INSTALL_STATE="$(bleak_install_state)"
+if [ "$INSTALL_STATE" = foreign ]; then
+    echo -e "\033[0;31m[ERROR]\033[0m Refusing to overwrite foreign executable at $BINARY"
+    exit 1
+fi
 
 if ! command -v python3 >/dev/null 2>&1; then
     echo -e "\033[0;31m[ERROR]\033[0m python3 is required; python3-venv may need to be installed"
