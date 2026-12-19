@@ -287,7 +287,7 @@ bleak consists of five primary modules: `main` (CLI and REPL), `elf_parser` (man
 bleak/
 ├── src/          (C++ sources and headers)
 │   └── third_party/ (bundled third-party headers)
-├── scripts/      (install.sh, uninstall.sh)
+├── scripts/      (common.sh, install.sh, uninstall.sh, update.sh)
 ├── tests/        (test.c)
 ├── python/       (decompile backend and requirements)
 ├── build/        (compiled object files)
