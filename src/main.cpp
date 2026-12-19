@@ -7,8 +7,10 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <charconv>
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -113,7 +115,7 @@ void cmd_segments(ElfParser& elf);
 void cmd_history();
 
 void cmd_rop_find(ElfParser& elf, Disassembler& dis, const std::string& args = "");
-void cmd_rop_export(ElfParser& elf, Disassembler& dis, const std::string& gadget_addresses, const std::string& filename);
+bool cmd_rop_export(ElfParser& elf, Disassembler& dis, const std::string& gadget_addresses, const std::string& filename);
 
 // Command handlers (implementations)
 void cmd_info(ElfParser& elf) {
@@ -183,6 +185,22 @@ uint64_t parse_address(const std::string& str) {
         return std::stoull(str.substr(2), nullptr, 16);
     }
     return std::stoull(str, nullptr, 16);
+}
+
+bool parse_u64(const std::string& value, uint64_t& out) {
+    if (value.empty()) return false;
+    int base = 10;
+    size_t start = 0;
+    if (value.size() >= 2 && value[0] == '0' && value[1] == 'x') {
+        base = 16;
+        start = 2;
+    }
+    if (start == value.size()) return false;
+
+    const char* first = value.data() + start;
+    const char* last = value.data() + value.size();
+    auto result = std::from_chars(first, last, out, base);
+    return result.ec == std::errc{} && result.ptr == last;
 }
 
 bool cmd_disas(ElfParser& elf, Disassembler& dis, const std::string& target) {
@@ -725,7 +743,13 @@ bool execute_command(ElfParser& elf, const std::string& input) {
         size_t min_len = 4;
         std::string len_str;
         if (iss >> len_str) {
-            min_len = std::stoul(len_str);
+            uint64_t parsed_length = 0;
+            if (!parse_u64(len_str, parsed_length) ||
+                parsed_length > std::numeric_limits<size_t>::max()) {
+                std::cerr << "Error: Usage: strings [min_len]" << "\n";
+                return true;
+            }
+            min_len = static_cast<size_t>(parsed_length);
         }
         cmd_strings(elf, min_len);
     }
@@ -771,9 +795,20 @@ bool execute_command(ElfParser& elf, const std::string& input) {
             std::cerr << Color::RED << "Error: Missing section name" << Color::RESET << "\n";
             return true;
         }
-        if (iss >> offset) {
-            if (iss >> length) {
-                // Do nothing, length already set
+        std::string value;
+        uint64_t parsed_value = 0;
+        if (iss >> value) {
+            if (!parse_u64(value, parsed_value) || parsed_value > std::numeric_limits<size_t>::max()) {
+                std::cerr << "Error: Usage: hexdump <section> [offset] [len]" << "\n";
+                return true;
+            }
+            offset = static_cast<size_t>(parsed_value);
+            if (iss >> value) {
+                if (!parse_u64(value, parsed_value) || parsed_value > std::numeric_limits<size_t>::max()) {
+                    std::cerr << "Error: Usage: hexdump <section> [offset] [len]" << "\n";
+                    return true;
+                }
+                length = static_cast<size_t>(parsed_value);
             }
         }
         cmd_hexdump(elf, section, offset, length);
@@ -930,7 +965,7 @@ void cmd_rop_find(ElfParser& elf, Disassembler& dis, const std::string& args) {
     }
 }
 
-void cmd_rop_export(ElfParser& elf, Disassembler& dis, 
+bool cmd_rop_export(ElfParser& elf, Disassembler& dis,
                     const std::string& gadget_addresses, const std::string& filename) {
     ROPFinder rop(elf, dis);
     
@@ -940,13 +975,18 @@ void cmd_rop_export(ElfParser& elf, Disassembler& dis,
     std::string addr_str;
     while (std::getline(ss, addr_str, ',')) {
         if (addr_str.substr(0, 2) == "0x") {
-            addrs.push_back(std::stoull(addr_str.substr(2), nullptr, 16));
+            uint64_t address = 0;
+            if (!parse_u64(addr_str, address)) {
+                std::cerr << "Error: Usage: rop export <addr1,addr2,...> <filename>" << "\n";
+                return false;
+            }
+            addrs.push_back(address);
         }
     }
     
     if (addrs.empty()) {
         std::cerr << Color::RED << "Error: No valid addresses provided" << Color::RESET << "\n";
-        return;
+        return false;
     }
     
     // Build chain from addresses (would need to lookup gadgets)
@@ -963,6 +1003,7 @@ void cmd_rop_export(ElfParser& elf, Disassembler& dis,
     } else {
         std::cerr << Color::RED << "Error: Could not write to " << filename << Color::RESET << std::endl;
     }
+    return true;
 }
 int main(int argc, char* argv[]) {
     // Handle --version / -v first so it works with no binary argument at all.
@@ -1013,7 +1054,13 @@ int main(int argc, char* argv[]) {
     else if (command == "strings") {
         size_t min_len = 4;
         if (argc >= 4) {
-            min_len = std::stoul(argv[3]);
+            uint64_t parsed_length = 0;
+            if (!parse_u64(argv[3], parsed_length) ||
+                parsed_length > std::numeric_limits<size_t>::max()) {
+                std::cerr << "Error: Usage: strings [min_len]" << "\n";
+                return 1;
+            }
+            min_len = static_cast<size_t>(parsed_length);
         }
         cmd_strings(elf, min_len);
     }
@@ -1057,7 +1104,7 @@ int main(int argc, char* argv[]) {
                 std::cerr << Color::RED << "Error: Missing gadget addresses or output filename" << Color::RESET << "\n";
                 return 1;
             }
-            cmd_rop_export(elf, dis, argv[4], argv[5]);
+            if (!cmd_rop_export(elf, dis, argv[4], argv[5])) return 1;
         }
         else {
             std::cerr << Color::RED << "Error: Unknown ROP subcommand '" << subcommand << "'" << Color::RESET << "\n";
