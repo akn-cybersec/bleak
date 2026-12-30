@@ -96,6 +96,31 @@ void report_error(const Args&... args) {
 std::vector<std::string> command_history;
 volatile sig_atomic_t readline_interrupted = 0;
 
+struct ReplCommand {
+    const char* name;
+    const char* description;
+};
+
+constexpr ReplCommand REPL_COMMANDS[] = {
+    {"info", "Show ELF header information and protections"},
+    {"functions", "List function symbols"},
+    {"sections", "List ELF sections"},
+    {"segments", "List program segments"},
+    {"strings", "Print printable strings"},
+    {"disas", "Disassemble a function"},
+    {"decompile", "Decompile a function"},
+    {"xrefs", "Find cross-references to an address"},
+    {"hexdump", "Hex dump a section"},
+    {"patch", "Patch bytes at an address"},
+    {"rop", "Find or export ROP gadgets"},
+    {"history", "Show command history"},
+    {"version", "Show version and build information"},
+    {"help", "Show this help"},
+    {"exit", "Exit bleak"},
+    {"quit", "Exit bleak"}
+};
+constexpr size_t REPL_COMMAND_COUNT = sizeof(REPL_COMMANDS) / sizeof(REPL_COMMANDS[0]);
+
 // Function prototypes
 // Function prototypes
 void print_usage(bool use_color);
@@ -106,6 +131,8 @@ void save_history();
 void load_history();
 void add_to_history(const std::string& cmd);
 std::string get_input(bool color_prompt);
+char* repl_command_generator(const char* text, int state);
+char** repl_attempted_completion(const char* text, int start, int end);
 void signal_handler(int sig);
 void signal_handler(int sig);
 
@@ -609,24 +636,9 @@ void print_help_heading(const char* heading, bool use_color) {
 void print_help_body(bool use_color) {
     const size_t command_width = 11;
     print_help_heading("Commands:", use_color);
-    const std::vector<std::pair<std::string, std::string>> commands = {
-        {"info", "Show ELF header information and protections"},
-        {"functions", "List function symbols"},
-        {"sections", "List ELF sections"},
-        {"segments", "List program segments"},
-        {"strings", "Print printable strings"},
-        {"disas", "Disassemble a function"},
-        {"decompile", "Decompile a function"},
-        {"xrefs", "Find cross-references to an address"},
-        {"hexdump", "Hex dump a section"},
-        {"patch", "Patch bytes at an address"},
-        {"rop", "Find or export ROP gadgets"},
-        {"history", "Show command history"},
-        {"version", "Show version and build information"}
-    };
-    for (const auto& [command, description] : commands) {
-        std::cout << "  " << std::left << std::setw(command_width) << command
-                  << description << "\n";
+    for (const ReplCommand& command : REPL_COMMANDS) {
+        std::cout << "  " << std::left << std::setw(command_width) << command.name
+                  << command.description << "\n";
     }
 
     std::cout << "\n";
@@ -722,6 +734,34 @@ void add_to_history(const std::string& cmd) {
     const std::string history_timestamp = "#" + timestamp_text.str();
     add_history_time(history_timestamp.c_str());
     command_history.push_back(cmd);
+}
+
+char* repl_command_generator(const char* text, int state) {
+    static size_t index;
+    static size_t prefix_length;
+
+    if (state == 0) {
+        index = 0;
+        prefix_length = std::strlen(text);
+    }
+
+    while (index < REPL_COMMAND_COUNT) {
+        const char* command = REPL_COMMANDS[index++].name;
+        if (std::strncmp(command, text, prefix_length) == 0) {
+            return strdup(command);
+        }
+    }
+    return nullptr;
+}
+
+char** no_repl_completion() {
+    return static_cast<char**>(calloc(1, sizeof(char*)));
+}
+
+char** repl_attempted_completion(const char* text, int start, int end) {
+    (void)end;
+    if (start != 0 || text == nullptr || text[0] == '\0') return no_repl_completion();
+    return rl_completion_matches(text, repl_command_generator);
 }
 
 
@@ -946,6 +986,10 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name,
     
     rl_initialize();
     rl_catch_signals = 0;
+    if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
+        rl_attempted_completion_function = repl_attempted_completion;
+        rl_completion_append_character = ' ';
+    }
     struct sigaction signal_action{};
     signal_action.sa_handler = signal_handler;
     sigemptyset(&signal_action.sa_mask);
