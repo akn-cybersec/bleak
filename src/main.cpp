@@ -39,6 +39,9 @@ namespace Color {
     constexpr const char* BLUE   = "\033[34m";
     constexpr const char* CYAN   = "\033[36m";
     constexpr const char* WHITE  = "\033[37m";
+    constexpr const char* GOOD   = GREEN;
+    constexpr const char* WARN   = YELLOW;
+    constexpr const char* BAD    = RED;
 
     // One restrained color per command family. The palette is intentionally
     // small so the interface feels active without becoming a rainbow.
@@ -91,13 +94,14 @@ volatile sig_atomic_t readline_interrupted = 0;
 
 // Function prototypes
 // Function prototypes
-void print_usage(const char* progname);
-void print_version();
-void print_interactive_help();
+void print_usage(bool use_color);
+void print_version(bool use_color);
+void print_interactive_help(bool use_color);
+bool print_command_help(const std::string& command, bool use_color);
 void save_history();
 void load_history();
 void add_to_history(const std::string& cmd);
-std::string get_input();
+std::string get_input(bool color_prompt);
 void signal_handler(int sig);
 void signal_handler(int sig);
 
@@ -119,24 +123,51 @@ bool cmd_rop_export(ElfParser& elf, Disassembler& dis, const std::string& gadget
 
 // Command handlers (implementations)
 void cmd_info(ElfParser& elf) {
+    const bool use_color = isatty(STDOUT_FILENO) && std::getenv("NO_COLOR") == nullptr;
     ElfInfo info = elf.get_info();
-    
-    std::cout << "Entry point: 0x" << std::hex << info.entry_point << std::dec << "\n";
-    std::cout << "Architecture: " << info.architecture << "\n";
-    std::cout << "Endianness: " << info.endianness << "\n";
-    std::cout << "Sections: ";
-    for (size_t i = 0; i < info.sections.size() && i < 10; i++) {
-        std::cout << info.sections[i];
-        if (i < info.sections.size() - 1 && i < 9) std::cout << ", ";
+
+    auto heading = [use_color](const char* text) {
+        if (use_color) std::cout << Color::BOLD;
+        std::cout << text;
+        if (use_color) std::cout << Color::RESET;
+        std::cout << "\n";
+    };
+
+    heading("Header");
+    std::cout << std::left << std::setw(13) << "entry point"
+              << "0x" << std::hex << info.entry_point << std::dec << "\n";
+    std::cout << std::left << std::setw(13) << "architecture" << info.architecture << "\n";
+    std::cout << std::left << std::setw(13) << "endianness" << info.endianness << "\n";
+
+    heading("Sections");
+    constexpr size_t section_limit = 10;
+    constexpr size_t section_label_width = 9;
+    for (size_t i = 0; i < info.sections.size() && i < section_limit; i++) {
+        std::cout << std::left << std::setw(section_label_width) << "section"
+                  << info.sections[i] << "\n";
     }
-    if (info.sections.size() > 10) std::cout << "...";
-    std::cout << "\n";
-    
-    std::cout << "Protections: ";
-    std::cout << "NX: " << (info.protections.nx ? "yes" : "no") << ", ";
-    std::cout << "PIE: " << (info.protections.pie ? "yes" : "no") << ", ";
-    std::cout << "Canary: " << (info.protections.canary ? "yes" : "no") << ", ";
-    std::cout << "RELRO: " << info.protections.relro << "\n";
+    if (info.sections.size() > section_limit) {
+        std::cout << std::left << std::setw(section_label_width) << "section"
+                  << "(+" << info.sections.size() - section_limit << " more)\n";
+    }
+
+    heading("Protections");
+    auto protection_value = [use_color](const char* label, const std::string& value, const char* color) {
+        std::cout << std::left << std::setw(8) << label;
+        if (use_color) std::cout << color;
+        std::cout << value;
+        if (use_color) std::cout << Color::RESET;
+        std::cout << "\n";
+    };
+    protection_value("nx", info.protections.nx ? "yes" : "no",
+                     info.protections.nx ? Color::GOOD : Color::BAD);
+    protection_value("pie", info.protections.pie ? "yes" : "no",
+                     info.protections.pie ? Color::GOOD : Color::BAD);
+    protection_value("canary", info.protections.canary ? "yes" : "no",
+                     info.protections.canary ? Color::GOOD : Color::BAD);
+    const char* relro_color = info.protections.relro == "full" ? Color::GOOD :
+                              info.protections.relro == "partial" ? Color::WARN : Color::BAD;
+    protection_value("relro", info.protections.relro, relro_color);
 }
 
 void cmd_functions(ElfParser& elf, bool all) {
@@ -564,27 +595,51 @@ void cmd_history() {
     }
 }
 
-void print_interactive_help() {
-    std::cout << "\n=== BLEAK Interactive Mode Commands ===\n"
-              << "  info                              - Show ELF information\n"
-              << "  functions                         - List all functions\n"
-              << "  strings [min_len]                 - Print strings (default 4)\n"
-              << "  disas <func|addr>                 - Disassemble function\n"
-              << "  decompile <func|addr>             - Decompile function\n"
-              << "  xrefs <addr>                      - Find cross-references\n"
-              << "  patch <addr> <hex>                - Patch binary\n"
-              << "  hexdump <section> [offset] [len]  - Hex dump section\n"
-              << "  sections                          - List all sections\n"
-              << "  segments                          - List program segments\n"
-              << "  rop find [--pop|--syscall|--mov]  - Find ROP gadgets\n"
-              << "  rop export <addrs> <file>         - Export ROP chain\n"
-              << "  version                           - Show bleak version/build info\n"
-              << "  help                              - Show this help\n"
-              << "  history                           - Show command history\n"
-              << "  !<n>                              - Repeat command n from history\n"
-              << "  !!                                - Repeat last command\n"
-              << "  exit / quit / Ctrl+D              - Exit bleak\n"
-              << "=====================================\n\n";
+void print_help_heading(const char* heading, bool use_color) {
+    if (use_color) std::cout << Color::BOLD;
+    std::cout << heading;
+    if (use_color) std::cout << Color::RESET;
+    std::cout << "\n";
+}
+
+void print_help_body(bool use_color) {
+    const size_t command_width = 11;
+    print_help_heading("Commands:", use_color);
+    const std::vector<std::pair<std::string, std::string>> commands = {
+        {"info", "Show ELF header information and protections"},
+        {"functions", "List function symbols"},
+        {"sections", "List ELF sections"},
+        {"segments", "List program segments"},
+        {"strings", "Print printable strings"},
+        {"disas", "Disassemble a function"},
+        {"decompile", "Decompile a function"},
+        {"xrefs", "Find cross-references to an address"},
+        {"hexdump", "Hex dump a section"},
+        {"patch", "Patch bytes at an address"},
+        {"rop", "Find or export ROP gadgets"},
+        {"history", "Show command history"},
+        {"version", "Show version and build information"}
+    };
+    for (const auto& [command, description] : commands) {
+        std::cout << "  " << std::left << std::setw(command_width) << command
+                  << description << "\n";
+    }
+
+    std::cout << "\n";
+    print_help_heading("Options:", use_color);
+    const size_t option_width = 14;
+    std::cout << "  " << std::left << std::setw(option_width) << "-h, --help"
+              << "Show this help" << "\n"
+              << "  " << std::left << std::setw(option_width) << "-v, --version"
+              << "Show version and build information" << "\n\n"
+              << "Run 'bleak <command> --help' for command options.\n";
+    std::cout << std::right;
+}
+
+void print_interactive_help(bool use_color) {
+    std::cout << "\n";
+    print_help_body(use_color);
+    std::cout << "\n";
 }
 
 void save_history() {
@@ -666,8 +721,11 @@ void add_to_history(const std::string& cmd) {
 }
 
 
-std::string get_input() {
-    char* line = readline("bleak> ");
+std::string get_input(bool color_prompt) {
+    const char* prompt = color_prompt
+        ? "\001\033[1;34m\002bleak> \001\033[0m\002"
+        : "bleak> ";
+    char* line = readline(prompt);
     if (readline_interrupted != 0) {
         if (line != nullptr) free(line);
         return {};
@@ -685,7 +743,7 @@ void signal_handler(int sig) {
     }
 }
 
-bool execute_command(ElfParser& elf, const std::string& input) {
+bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     if (input.empty()) return true;
     
     // Handle history expansion
@@ -721,16 +779,17 @@ bool execute_command(ElfParser& elf, const std::string& input) {
         return true;
     }
 
-    Color::CommandGuard command_guard(command);
+    std::unique_ptr<Color::CommandGuard> command_guard;
+    if (command != "info" && command != "help") command_guard = std::make_unique<Color::CommandGuard>(command);
 
     if (command == "exit" || command == "quit") {
         return false;
     }
     else if (command == "help") {
-        print_interactive_help();
+        print_interactive_help(use_color);
     }
     else if (command == "version") {
-        print_version();
+        print_version(use_color);
     }
     else if (command == "info") {
         cmd_info(elf);
@@ -857,12 +916,29 @@ bool execute_command(ElfParser& elf, const std::string& input) {
     return true;
 }
 
-void interactive_mode(ElfParser& elf, const std::string& binary_name) {
-    std::cout << "\n" << Color::BOLD << Color::CYAN << "╔════════════════════════╗\n";
-    std::cout << "║         BLEAK          ║\n";
-    std::cout << "╚════════════════════════╝" << Color::RESET << "\n";
-    std::cout << Color::BOLD << Color::BLUE << "Binary: " << Color::RESET << binary_name << "\n";
-    std::cout << Color::DIM << "Type 'help' for available commands, 'exit' to quit" << Color::RESET << "\n\n";
+void interactive_mode(ElfParser& elf, const std::string& binary_name,
+                      bool use_color, bool color_prompt) {
+
+    ElfInfo startup_info = elf.get_info();
+    std::string status;
+    auto add_status = [&status](const std::string& item) {
+        if (!status.empty()) status += ", ";
+        status += item;
+    };
+    if (!startup_info.architecture.empty()) add_status(startup_info.architecture);
+    add_status(startup_info.protections.pie ? "pie" : "no pie");
+    if (!startup_info.protections.relro.empty()) {
+        add_status("relro " + startup_info.protections.relro);
+    }
+
+    std::cout << "\n";
+    print_version(use_color);
+    std::cout << "target: " << binary_name << "\n";
+    std::cout << status << "\n";
+    if (color_prompt) std::cout << Color::DIM;
+    std::cout << "type help, or exit to quit";
+    if (color_prompt) std::cout << Color::RESET;
+    std::cout << "\n\n";
     
     rl_initialize();
     rl_catch_signals = 0;
@@ -874,7 +950,7 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
     g_current_elf = &elf;
     
     while (true) {
-        std::string input = get_input();
+        std::string input = get_input(color_prompt);
 
         if (readline_interrupted != 0) {
             readline_interrupted = 0;
@@ -883,7 +959,6 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
         }
         
         if (input == "exit" || input == "quit" || input.empty()) {
-            std::cout << Color::GREEN << "Goodbye!" << Color::RESET << "\n";
             break;
         }
         
@@ -892,7 +967,7 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
             if (g_cache_session) g_cache_session->record_command(input);
         }
         
-        if (!execute_command(elf, input)) {
+        if (!execute_command(elf, input, use_color)) {
             break;
         }
     }
@@ -901,33 +976,99 @@ void interactive_mode(ElfParser& elf, const std::string& binary_name) {
     g_current_elf = nullptr;
 }
 
-void print_version() {
-    std::cout << Color::BOLD << Color::GREEN << "bleak " << BLEAK_VERSION << Color::RESET << " (" << BLEAK_BUILD_INFO << ")\n";
+void print_version(bool use_color) {
+    if (use_color) std::cout << Color::BOLD << Color::BLUE;
+    std::cout << "bLEAK";
+    if (use_color) std::cout << Color::RESET;
+    std::cout << " " << BLEAK_VERSION << " (" << BLEAK_BUILD_INFO << ")\n"
+              << "Copyright (C) 2026 kaizen_dragon\n"
+              << "License: MIT\n"
+              << "This is free software: you are free to change and redistribute it.\n"
+              << "There is NO WARRANTY, to the extent permitted by law.\n"
+              << "Project: ";
+    if (use_color) std::cout << Color::BLUE;
+    std::cout << "https://bleak-elf.vercel.app/";
+    if (use_color) std::cout << Color::RESET;
+    std::cout << "\n\n";
 }
 
-void print_usage(const char* progname) {
-    std::cout << Color::BOLD << Color::GREEN << "Usage: " << Color::RESET << progname << " [binary] [command] [args...]\n\n"
-              << "Interactive Mode:\n"
-              << "  " << progname << " <binary>              - Start interactive REPL\n\n"
-              << "Command Mode:\n"
-              << "  " << progname << " <binary> <command> [args...]\n\n"
-              << "Commands:\n"
-              << "  info                          Print ELF header info and protections\n"
-              << "  functions                     List all function symbols\n"
-              << "  strings [min_len]             Print printable strings (default min_len=4)\n"
-              << "  disas <function_name|address> Disassemble function\n"
-              << "  decompile <function_name|address> Decompile function\n"
-              << "  xrefs <address>               Find cross-references to address\n"
-              << "  patch <address> <hex_bytes>   Patch binary at address\n"
-              << "  help                          Show this help\n\n"
-              << "Other flags:\n"
-              << "  --version, -v                 Print version/build info and exit\n\n"
-              << "Examples:\n"
-              << "  " << progname << " vuln info               # Command mode\n"
-              << "  " << progname << " vuln                    # Interactive mode\n"
-              << "  " << progname << " vuln disas main         # Disassemble main\n"
-              << "  " << progname << " vuln decompile main      # Decompile main\n"
-              << "  " << progname << " --version                # Check which build is running\n";
+void print_usage(bool use_color) {
+    std::cout << "Usage: bleak <binary> [command] [options]\n\n";
+    print_help_body(use_color);
+}
+
+bool print_command_help(const std::string& command, bool use_color) {
+    const size_t option_width = 16;
+    auto heading = [use_color](const char* text) { print_help_heading(text, use_color); };
+    auto option = [option_width](const char* name, const char* description) {
+        std::cout << "  " << std::left << std::setw(option_width) << name << description << "\n";
+    };
+
+    if (command == "info") {
+        std::cout << "Usage: bleak <binary> info\n"
+                  << "Show ELF header information and protections.\n\n"
+                  << "Example: bleak ./app info\n";
+    } else if (command == "functions") {
+        std::cout << "Usage: bleak <binary> functions [--all]\n"
+                  << "List function symbols.\n\n";
+        heading("Options:");
+        option("--all", "Include all function symbols");
+        std::cout << "\nExample: bleak ./app functions --all\n";
+    } else if (command == "sections") {
+        std::cout << "Usage: bleak <binary> sections\n"
+                  << "List ELF sections.\n\n"
+                  << "Example: bleak ./app sections\n";
+    } else if (command == "segments") {
+        std::cout << "Usage: bleak <binary> segments\n"
+                  << "List program segments.\n\n"
+                  << "Example: bleak ./app segments\n";
+    } else if (command == "strings") {
+        std::cout << "Usage: bleak <binary> strings [min_len]\n"
+                  << "Print printable strings, using 4 as the default minimum length.\n\n"
+                  << "Example: bleak ./app strings 8\n";
+    } else if (command == "disas") {
+        std::cout << "Usage: bleak <binary> disas <function|address>\n"
+                  << "Disassemble a function or address.\n\n"
+                  << "Example: bleak ./app disas main\n";
+    } else if (command == "decompile") {
+        std::cout << "Usage: bleak <binary> decompile <function|address>\n"
+                  << "Decompile a function or address.\n\n"
+                  << "Example: bleak ./app decompile main\n";
+    } else if (command == "xrefs") {
+        std::cout << "Usage: bleak <binary> xrefs <address>\n"
+                  << "Find cross-references to an address.\n\n"
+                  << "Example: bleak ./app xrefs 0x401000\n";
+    } else if (command == "hexdump") {
+        std::cout << "Usage: bleak <binary> hexdump <section> [offset] [len]\n"
+                  << "Hex dump a section, optionally starting at an offset and limiting its length.\n\n"
+                  << "Example: bleak ./app hexdump .text 0 128\n";
+    } else if (command == "patch") {
+        std::cout << "Usage: bleak <binary> patch <address> <hex_bytes>\n"
+                  << "Patch bytes at an address.\n\n"
+                  << "Example: bleak ./app patch 0x401000 9090\n";
+    } else if (command == "rop") {
+        std::cout << "Usage: bleak <binary> rop find [--pop|--syscall|--mov|--chain]\n"
+                  << "       bleak <binary> rop export <addr1,addr2,...> <filename>\n"
+                  << "Find ROP gadgets or export a ROP chain.\n\n";
+        heading("Options:");
+        option("find --pop", "Find pop/ret gadgets");
+        option("find --syscall", "Find syscall gadgets");
+        option("find --mov", "Find mov/ret gadgets");
+        option("find --chain", "Build a ROP chain");
+        std::cout << "\nExample: bleak ./app rop find --pop\n";
+    } else if (command == "history") {
+        std::cout << "Usage: bleak <binary> history\n"
+                  << "Show command history.\n\n"
+                  << "Example: bleak ./app history\n";
+    } else if (command == "version") {
+        std::cout << "Usage: bleak <binary> version\n"
+                  << "Show version and build information.\n\n"
+                  << "Example: bleak ./app version\n";
+    } else {
+        return false;
+    }
+    std::cout << std::right;
+    return true;
 }
 
 void cmd_rop_find(ElfParser& elf, Disassembler& dis, const std::string& args) {
@@ -1006,16 +1147,68 @@ bool cmd_rop_export(ElfParser& elf, Disassembler& dis,
     return true;
 }
 int main(int argc, char* argv[]) {
+    const bool stdout_is_terminal = isatty(STDOUT_FILENO);
+    const bool use_color = stdout_is_terminal && std::getenv("NO_COLOR") == nullptr;
+    const bool color_prompt = use_color && isatty(STDIN_FILENO);
+
+    const auto is_help_flag = [](const char* arg) {
+        return std::string(arg) == "--help" || std::string(arg) == "-h";
+    };
+    const auto is_command_name = [](const std::string& command) {
+        return command == "info" || command == "functions" || command == "sections" ||
+               command == "segments" || command == "strings" || command == "disas" ||
+               command == "decompile" || command == "xrefs" || command == "hexdump" ||
+               command == "patch" || command == "rop" || command == "history" ||
+               command == "version";
+    };
+
+    if (argc >= 2 && is_help_flag(argv[1])) {
+        print_usage(use_color);
+        return 0;
+    }
+
+    // Command help is handled before loading a binary, so it is standalone and
+    // never emits the startup header or records a cache entry.
+    if (argc >= 2 && is_command_name(argv[1])) {
+        if (argc >= 3 && is_help_flag(argv[2])) {
+            print_command_help(argv[1], use_color);
+            return 0;
+        }
+        if (argc == 2) {
+            std::cerr << "error: command '" << argv[1]
+                      << "' requires a binary. Run 'bleak <command> --help' for help.\n";
+            return 1;
+        }
+    }
+
+    if (argc >= 3) {
+        const std::string command = argv[2];
+        bool command_help = false;
+        for (int i = 3; i < argc; ++i) command_help = command_help || is_help_flag(argv[i]);
+        if (command_help) {
+            if (print_command_help(command, use_color)) return 0;
+            std::cerr << "error: unknown command '" << command
+                      << "'. Run 'bleak --help' for a list of commands.\n";
+            return 1;
+        }
+    }
+
+    if (argc == 3 && is_help_flag(argv[2])) {
+        std::cerr << "error: unknown command '" << argv[1]
+                  << "'. Run 'bleak --help' for a list of commands.\n";
+        return 1;
+    }
+
     // Handle --version / -v first so it works with no binary argument at all.
     // This is the fastest way to confirm which bleak binary/build is actually
     // running, e.g. when PATH has multiple installs shadowing each other.
     if (argc >= 2 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-v")) {
-        print_version();
+        print_version(use_color);
         return 0;
     }
 
     if (argc < 2) {
-        print_usage(argv[0]);
+        print_usage(use_color);
         return 1;
     }
     
@@ -1033,7 +1226,7 @@ int main(int argc, char* argv[]) {
     
     // Interactive mode
     if (interactive) {
-        interactive_mode(elf, binary);
+        interactive_mode(elf, binary, use_color, color_prompt);
         return 0;
     }
     
@@ -1042,8 +1235,9 @@ int main(int argc, char* argv[]) {
     std::string command_text = command;
     for (int i = 3; i < argc; ++i) command_text += " " + std::string(argv[i]);
     cache.record_command(command_text);
+    if (stdout_is_terminal && command != "version") print_version(use_color);
     std::unique_ptr<Color::CommandGuard> command_guard;
-    if (command != "decompile") command_guard = std::make_unique<Color::CommandGuard>(command);
+    if (command != "decompile" && command != "info" && command != "help") command_guard = std::make_unique<Color::CommandGuard>(command);
     
     if (command == "info") {
         cmd_info(elf);
@@ -1127,14 +1321,14 @@ int main(int argc, char* argv[]) {
         cmd_patch(elf, argv[3], argv[4]);
     }
     else if (command == "help") {
-        print_usage(argv[0]);
+        print_usage(use_color);
     }
     else if (command == "version") {
-        print_version();
+        print_version(use_color);
     }
     else {
         std::cerr << Color::RED << "Error: Unknown command '" << command << "'" << Color::RESET << "\n";
-        print_usage(argv[0]);
+        print_usage(use_color);
         return 1;
     }
     
