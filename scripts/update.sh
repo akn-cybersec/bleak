@@ -25,8 +25,8 @@ case "$INSTALL_STATE" in
             exit 1
         fi
 
-        if ! NEW_VERSION="$(./bleak -v 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')" ||
-           [[ "$NEW_VERSION" != bleak\ * ]]; then
+        if ! NEW_VERSION="$(./bleak -v 2>/dev/null | sed $'s/\033\[[0-9;]*m//g' | sed -n '1p')" ||
+           [[ ! "$NEW_VERSION" =~ ^bLEAK\ [0-9] ]]; then
             printf '%s\n' "[ERROR] New version check failed. The installed bleak was NOT changed."
             exit 1
         fi
@@ -44,15 +44,15 @@ case "$INSTALL_STATE" in
             exit 1
         fi
 
-        if ! TEMP_VERSION="$("$TEMP_BINARY" -v 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')" ||
-           [[ "$TEMP_VERSION" != bleak\ * ]]; then
+        if ! TEMP_VERSION="$("$TEMP_BINARY" -v 2>/dev/null | sed $'s/\033\[[0-9;]*m//g' | sed -n '1p')" ||
+           [[ ! "$TEMP_VERSION" =~ ^bLEAK\ [0-9] ]]; then
             sudo rm -f "$TEMP_BINARY"
             printf '%s\n' "[ERROR] New binary check failed. The installed bleak was NOT changed."
             exit 1
         fi
 
         sudo mv -f "$TEMP_BINARY" "$BINARY"
-        printf '%s\n' "bleak updated to ${TEMP_VERSION#bleak }"
+        printf '%s\n' "bleak updated to ${TEMP_VERSION#bLEAK }"
 
         if [ ! -x /usr/lib/bleak/venv/bin/python ] ||
            [ ! -f /usr/lib/bleak/bleak_decompile.py ]; then
