@@ -6,6 +6,7 @@
 #include <cstring>
 #include <algorithm>
 #include <iostream>
+#include <cstdlib>
 
 // 32-bit ELF structures
 #pragma pack(push, 1)
@@ -203,7 +204,9 @@ bool ElfParser::parse_section_headers() {
     if (!m_ehdr || m_ehdr->e_shoff == 0 || m_ehdr->e_shnum == 0) return false;
     
     size_t header_size = m_is_64bit ? sizeof(Elf64_Shdr) : sizeof(Elf32_Shdr);
-    if (m_ehdr->e_shoff + (m_ehdr->e_shnum * header_size) > m_file_size) return false;
+    const uint64_t table_size = static_cast<uint64_t>(m_ehdr->e_shnum) * header_size;
+    std::vector<uint8_t> checked;
+    if (!read_bytes(m_ehdr->e_shoff, table_size, checked)) return false;
     
     if (m_is_64bit) {
         m_shdr = (Elf64_Shdr*)(m_mapped_data + m_ehdr->e_shoff);
@@ -228,12 +231,14 @@ bool ElfParser::parse_section_headers() {
     
     if (m_ehdr->e_shstrndx < m_ehdr->e_shnum) {
         Elf64_Shdr* shstrtab = &m_shdr[m_ehdr->e_shstrndx];
-        if (shstrtab->sh_offset + shstrtab->sh_size <= m_file_size) {
-            char* strtab = (char*)(m_mapped_data + shstrtab->sh_offset);
+        std::vector<uint8_t> strtab;
+        if (read_bytes(shstrtab->sh_offset, shstrtab->sh_size, strtab)) {
             for (int i = 0; i < m_ehdr->e_shnum; i++) {
                 if (m_shdr[i].sh_name < shstrtab->sh_size) {
-                    const char* name = strtab + m_shdr[i].sh_name;
-                    m_section_map[name] = i;
+                    const char* name = reinterpret_cast<const char*>(strtab.data() + m_shdr[i].sh_name);
+                    const size_t remaining = strtab.size() - m_shdr[i].sh_name;
+                    const void* end = std::memchr(name, '\0', remaining);
+                    if (end) m_section_map[std::string(name, static_cast<const char*>(end) - name)] = i;
                 }
             }
         }
@@ -245,7 +250,9 @@ bool ElfParser::parse_program_headers() {
     if (!m_ehdr || m_ehdr->e_phoff == 0 || m_ehdr->e_phnum == 0) return false;
     
     size_t header_size = m_is_64bit ? sizeof(Elf64_Phdr) : sizeof(Elf32_Phdr);
-    if (m_ehdr->e_phoff + (m_ehdr->e_phnum * header_size) > m_file_size) return false;
+    const uint64_t table_size = static_cast<uint64_t>(m_ehdr->e_phnum) * header_size;
+    std::vector<uint8_t> checked;
+    if (!read_bytes(m_ehdr->e_phoff, table_size, checked)) return false;
     
     if (m_is_64bit) {
         m_phdr = (Elf64_Phdr*)(m_mapped_data + m_ehdr->e_phoff);
@@ -285,28 +292,45 @@ bool ElfParser::get_section_by_index(int idx, Elf64_Shdr& shdr) {
 std::vector<uint8_t> ElfParser::get_section_data(const std::string& name) {
     Elf64_Shdr shdr;
     if (!get_section(name, shdr)) return std::vector<uint8_t>();
-    if (shdr.sh_offset + shdr.sh_size > m_file_size) return std::vector<uint8_t>();
-    std::vector<uint8_t> data(shdr.sh_size);
-    memcpy(data.data(), m_mapped_data + shdr.sh_offset, shdr.sh_size);
+    std::vector<uint8_t> data;
+    if (!read_bytes(shdr.sh_offset, shdr.sh_size, data)) {
+        std::cerr << "error: invalid ELF read range" << std::endl;
+        std::exit(1);
+    }
     return data;
 }
 
 std::vector<uint8_t> ElfParser::get_section_data_by_index(int idx) {
     Elf64_Shdr shdr;
     if (!get_section_by_index(idx, shdr)) return std::vector<uint8_t>();
-    if (shdr.sh_offset + shdr.sh_size > m_file_size) return std::vector<uint8_t>();
-    std::vector<uint8_t> data(shdr.sh_size);
-    memcpy(data.data(), m_mapped_data + shdr.sh_offset, shdr.sh_size);
+    std::vector<uint8_t> data;
+    if (!read_bytes(shdr.sh_offset, shdr.sh_size, data)) {
+        std::cerr << "error: invalid ELF read range" << std::endl;
+        std::exit(1);
+    }
     return data;
+}
+
+bool ElfParser::read_bytes(uint64_t offset, uint64_t size, std::vector<uint8_t>& out) const {
+    if (!m_mapped_data || offset > m_file_size || size > m_file_size - static_cast<size_t>(offset)) {
+        out.clear();
+        return false;
+    }
+    out.resize(static_cast<size_t>(size));
+    if (size != 0) std::memcpy(out.data(), m_mapped_data + offset, static_cast<size_t>(size));
+    return true;
 }
 
 std::string ElfParser::get_section_name(int idx) {
     if (!m_shdr || idx < 0 || idx >= m_ehdr->e_shnum) return "";
     if (m_ehdr->e_shstrndx >= m_ehdr->e_shnum) return "";
     Elf64_Shdr* shstrtab = &m_shdr[m_ehdr->e_shstrndx];
-    if (shstrtab->sh_offset + m_shdr[idx].sh_name >= m_file_size) return "";
-    char* strtab = (char*)(m_mapped_data + shstrtab->sh_offset);
-    return std::string(strtab + m_shdr[idx].sh_name);
+    std::vector<uint8_t> strtab;
+    if (!read_bytes(shstrtab->sh_offset, shstrtab->sh_size, strtab) ||
+        m_shdr[idx].sh_name >= strtab.size()) return "";
+    const char* start = reinterpret_cast<const char*>(strtab.data() + m_shdr[idx].sh_name);
+    const void* end = std::memchr(start, '\0', strtab.size() - m_shdr[idx].sh_name);
+    return end ? std::string(start, static_cast<const char*>(end) - start) : "";
 }
 
 std::vector<Symbol> ElfParser::get_symbols() {
@@ -332,19 +356,30 @@ std::vector<Symbol> ElfParser::get_symbols() {
         }
         
         if (!has_strtab) continue;
-        if (strtab_shdr.sh_offset + strtab_shdr.sh_size > m_file_size) continue;
-        
-        char* strtab = (char*)(m_mapped_data + strtab_shdr.sh_offset);
+        std::vector<uint8_t> strtab;
+        if (!read_bytes(strtab_shdr.sh_offset, strtab_shdr.sh_size, strtab)) {
+            std::cerr << "error: invalid ELF read range" << std::endl;
+            std::exit(1);
+        }
         
         if (m_is_64bit) {
-            Elf64_Sym* symtab = (Elf64_Sym*)(m_mapped_data + symtab_shdr.sh_offset);
-            size_t num_syms = symtab_shdr.sh_size / symtab_shdr.sh_entsize;
+            if (symtab_shdr.sh_entsize == 0) continue;
+            std::vector<uint8_t> symtab_data;
+            if (!read_bytes(symtab_shdr.sh_offset, symtab_shdr.sh_size, symtab_data)) {
+                std::cerr << "error: invalid ELF read range" << std::endl;
+                std::exit(1);
+            }
+            size_t num_syms = symtab_data.size() / symtab_shdr.sh_entsize;
+            if (symtab_shdr.sh_entsize < sizeof(Elf64_Sym)) continue;
             
             for (size_t i = 0; i < num_syms; i++) {
-                Elf64_Sym& sym = symtab[i];
+                Elf64_Sym sym;
+                std::memcpy(&sym, symtab_data.data() + i * symtab_shdr.sh_entsize, sizeof(sym));
                 if (sym.st_name == 0 || sym.st_name >= strtab_shdr.sh_size) continue;
                 
-                const char* name = strtab + sym.st_name;
+                const char* name = reinterpret_cast<const char*>(strtab.data() + sym.st_name);
+                const void* name_end = std::memchr(name, '\0', strtab.size() - sym.st_name);
+                if (!name_end) continue;
                 std::string type_str;
                 unsigned char type = sym.st_info & 0xf;
                 
@@ -363,14 +398,21 @@ std::vector<Symbol> ElfParser::get_symbols() {
                 m_symbol_cache.push_back(sym_obj);
             }
         } else {
-            Elf32_Sym* symtab = (Elf32_Sym*)(m_mapped_data + symtab_shdr.sh_offset);
-            size_t num_syms = symtab_shdr.sh_size / sizeof(Elf32_Sym);
+            std::vector<uint8_t> symtab_data;
+            if (!read_bytes(symtab_shdr.sh_offset, symtab_shdr.sh_size, symtab_data)) {
+                std::cerr << "error: invalid ELF read range" << std::endl;
+                std::exit(1);
+            }
+            size_t num_syms = symtab_data.size() / sizeof(Elf32_Sym);
             
             for (size_t i = 0; i < num_syms; i++) {
-                Elf32_Sym& sym = symtab[i];
+                Elf32_Sym sym;
+                std::memcpy(&sym, symtab_data.data() + i * sizeof(sym), sizeof(sym));
                 if (sym.st_name == 0 || sym.st_name >= strtab_shdr.sh_size) continue;
                 
-                const char* name = strtab + sym.st_name;
+                const char* name = reinterpret_cast<const char*>(strtab.data() + sym.st_name);
+                const void* name_end = std::memchr(name, '\0', strtab.size() - sym.st_name);
+                if (!name_end) continue;
                 std::string type_str;
                 unsigned char type = sym.st_info & 0xf;
                 
@@ -529,10 +571,13 @@ ProtectionInfo ElfParser::check_protections() {
 bool ElfParser::virtual_to_offset(uint64_t vaddr, uint64_t& offset) {
     if (!m_phdr) return false;
     for (int i = 0; i < m_ehdr->e_phnum; i++) {
-        if (m_phdr[i].p_type == PT_LOAD &&
-            vaddr >= m_phdr[i].p_vaddr &&
-            vaddr < m_phdr[i].p_vaddr + m_phdr[i].p_memsz) {
-            offset = m_phdr[i].p_offset + (vaddr - m_phdr[i].p_vaddr);
+        const auto& phdr = m_phdr[i];
+        if (phdr.p_type == PT_LOAD && vaddr >= phdr.p_vaddr &&
+            vaddr - phdr.p_vaddr < phdr.p_memsz) {
+            const uint64_t delta = vaddr - phdr.p_vaddr;
+            if (delta >= phdr.p_filesz || phdr.p_offset > UINT64_MAX - delta) continue;
+            offset = phdr.p_offset + delta;
+            if (offset >= m_file_size) continue;
             return true;
         }
     }
@@ -542,10 +587,12 @@ bool ElfParser::virtual_to_offset(uint64_t vaddr, uint64_t& offset) {
 bool ElfParser::offset_to_virtual(uint64_t offset, uint64_t& vaddr) {
     if (!m_phdr) return false;
     for (int i = 0; i < m_ehdr->e_phnum; i++) {
-        if (m_phdr[i].p_type == PT_LOAD &&
-            offset >= m_phdr[i].p_offset &&
-            offset < m_phdr[i].p_offset + m_phdr[i].p_filesz) {
-            vaddr = m_phdr[i].p_vaddr + (offset - m_phdr[i].p_offset);
+        const auto& phdr = m_phdr[i];
+        if (phdr.p_type == PT_LOAD && offset >= phdr.p_offset &&
+            offset - phdr.p_offset < phdr.p_filesz) {
+            const uint64_t delta = offset - phdr.p_offset;
+            if (phdr.p_vaddr > UINT64_MAX - delta) continue;
+            vaddr = phdr.p_vaddr + delta;
             return true;
         }
     }
@@ -702,19 +749,20 @@ bool ElfParser::parse_dynamic_section() {
 
         const uint64_t offset = m_phdr[i].p_offset;
         const uint64_t size = m_phdr[i].p_filesz;
-        if (offset > m_file_size || size > m_file_size - offset) return false;
+        std::vector<uint8_t> dynamic_data;
+        if (!read_bytes(offset, size, dynamic_data)) return false;
 
         if (m_is_64bit) {
             const size_t entry_size = sizeof(Elf64_Dyn);
             for (uint64_t pos = 0; pos + entry_size <= size; pos += entry_size) {
-                const auto* entry = reinterpret_cast<const Elf64_Dyn*>(m_mapped_data + offset + pos);
+                const auto* entry = reinterpret_cast<const Elf64_Dyn*>(dynamic_data.data() + pos);
                 if (entry->d_tag == DT_NULL) break;
                 m_dynamic_entries[entry->d_tag] = entry->d_un.d_val;
             }
         } else {
             const size_t entry_size = sizeof(Elf32_Dyn);
             for (uint64_t pos = 0; pos + entry_size <= size; pos += entry_size) {
-                const auto* entry = reinterpret_cast<const Elf32_Dyn*>(m_mapped_data + offset + pos);
+                const auto* entry = reinterpret_cast<const Elf32_Dyn*>(dynamic_data.data() + pos);
                 if (entry->d_tag == DT_NULL) break;
                 m_dynamic_entries[entry->d_tag] = entry->d_un.d_val;
             }
@@ -735,8 +783,12 @@ std::vector<uint64_t> ElfParser::get_plt_addresses() {
 }
 
 std::string ElfParser::get_string_from_table(uint64_t strtab_offset, uint32_t offset) {
-    if (offset == 0 || strtab_offset + offset >= m_file_size) return "";
-    return std::string((char*)(m_mapped_data + strtab_offset + offset));
+    if (offset == 0 || strtab_offset > m_file_size || offset >= m_file_size - strtab_offset) return "";
+    std::vector<uint8_t> data;
+    if (!read_bytes(strtab_offset, m_file_size - strtab_offset, data)) return "";
+    const char* start = reinterpret_cast<const char*>(data.data() + offset);
+    const void* end = std::memchr(start, '\0', data.size() - offset);
+    return end ? std::string(start, static_cast<const char*>(end) - start) : "";
 }
 
 std::string ElfParser::get_string_from_section(int section_idx, uint32_t offset) {

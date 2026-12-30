@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cctype>
+#include <cstdlib>
 
 Disassembler::Disassembler() : m_handle(0), m_initialized(false), m_is_64bit(true) {}
 
@@ -121,7 +122,7 @@ bool Disassembler::disassemble_function(uint64_t address, ElfParser& elf) {
     // Find which section contains this address
     Elf64_Shdr text_shdr;
     if (!elf.get_section(".text", text_shdr)) {
-        std::cerr << "Error: .text section not found" << std::endl;
+        std::cerr << "error: .text section not found" << std::endl;
         return false;
     }
     
@@ -141,23 +142,31 @@ bool Disassembler::disassemble_function(uint64_t address, ElfParser& elf) {
     // Get function data
     uint64_t offset;
     if (!elf.virtual_to_offset(start, offset)) {
-        std::cerr << "Error: Cannot find file offset for address 0x" << std::hex << address << std::dec << std::endl;
-        return false;
+        std::cerr << "error: cannot find file offset for address 0x" << std::hex << address << std::dec << std::endl;
+        std::exit(1);
     }
     
     // Read function bytes
-    size_t size = end - start;
+    if (end < start) {
+        std::cerr << "error: invalid function bounds" << std::endl;
+        std::exit(1);
+    }
+    size_t size = static_cast<size_t>(end - start);
     
     // Get section data as a safer alternative
     std::vector<uint8_t> text_data = elf.get_section_data(".text");
     if (text_data.empty()) {
-        std::cerr << "Error: Cannot read .text section data" << std::endl;
-        return false;
+        std::cerr << "error: cannot read .text section data" << std::endl;
+        std::exit(1);
     }
     
     // Calculate offset within section
-    size_t section_offset = start - text_shdr.sh_addr;
-    if (section_offset + size > text_data.size()) {
+    if (start < text_shdr.sh_addr || start - text_shdr.sh_addr > text_data.size()) {
+        std::cerr << "error: function address is outside .text" << std::endl;
+        std::exit(1);
+    }
+    size_t section_offset = static_cast<size_t>(start - text_shdr.sh_addr);
+    if (size > text_data.size() - section_offset) {
         size = text_data.size() - section_offset;
     }
     

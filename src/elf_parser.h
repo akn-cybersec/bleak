@@ -196,6 +196,7 @@ public:
     uint64_t get_entry_point() const { return m_entry_point; }
     const std::string& get_filename() const { return m_filename; }
     size_t get_file_size() const { return m_file_size; }
+    bool read_bytes(uint64_t offset, uint64_t size, std::vector<uint8_t>& out) const;
     
     // Address conversion
     bool virtual_to_offset(uint64_t vaddr, uint64_t& offset);
