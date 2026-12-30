@@ -58,7 +58,21 @@ struct Elf32_Sym {
     unsigned char st_other;
     uint16_t st_shndx;
 };
+
+struct Elf32_Dyn {
+    uint32_t d_tag;
+    union {
+        uint32_t d_val;
+        uint32_t d_ptr;
+    } d_un;
+};
 #pragma pack(pop)
+
+constexpr uint64_t DT_NULL = 0;
+constexpr uint64_t DT_FLAGS = 30;
+constexpr uint64_t DT_FLAGS_1 = 0x6ffffffb;
+constexpr uint64_t DF_BIND_NOW = 0x8;
+constexpr uint64_t DF_1_NOW = 0x1;
 
 ElfParser::ElfParser() 
     : m_fd(-1), m_mapped_data(nullptr), m_file_size(0), 
@@ -482,15 +496,24 @@ ProtectionInfo ElfParser::check_protections() {
     info.canary = false;
     info.relro = "none";
     
+    bool has_relro = false;
     if (m_phdr) {
         for (int i = 0; i < m_ehdr->e_phnum; i++) {
             if (m_phdr[i].p_type == PT_GNU_STACK) {
                 info.nx = !(m_phdr[i].p_flags & PF_X);
             }
             if (m_phdr[i].p_type == PT_GNU_RELRO) {
-                info.relro = "full";
+                has_relro = true;
             }
         }
+    }
+
+    if (has_relro) {
+        parse_dynamic_section();
+        const uint64_t flags = get_dynamic_entry(DT_FLAGS);
+        const uint64_t flags_1 = get_dynamic_entry(DT_FLAGS_1);
+        info.relro = ((flags & DF_BIND_NOW) || (flags_1 & DF_1_NOW))
+            ? "full" : "partial";
     }
     
     std::vector<Symbol> syms = get_symbols();
@@ -671,11 +694,40 @@ bool ElfParser::is_stripped() const {
 bool ElfParser::parse_dynamic_section() {
     if (m_dynamic_parsed) return true;
     m_dynamic_parsed = true;
+
+    if (!m_mapped_data || !m_phdr) return false;
+
+    for (int i = 0; i < m_ehdr->e_phnum; i++) {
+        if (m_phdr[i].p_type != PT_DYNAMIC) continue;
+
+        const uint64_t offset = m_phdr[i].p_offset;
+        const uint64_t size = m_phdr[i].p_filesz;
+        if (offset > m_file_size || size > m_file_size - offset) return false;
+
+        if (m_is_64bit) {
+            const size_t entry_size = sizeof(Elf64_Dyn);
+            for (uint64_t pos = 0; pos + entry_size <= size; pos += entry_size) {
+                const auto* entry = reinterpret_cast<const Elf64_Dyn*>(m_mapped_data + offset + pos);
+                if (entry->d_tag == DT_NULL) break;
+                m_dynamic_entries[entry->d_tag] = entry->d_un.d_val;
+            }
+        } else {
+            const size_t entry_size = sizeof(Elf32_Dyn);
+            for (uint64_t pos = 0; pos + entry_size <= size; pos += entry_size) {
+                const auto* entry = reinterpret_cast<const Elf32_Dyn*>(m_mapped_data + offset + pos);
+                if (entry->d_tag == DT_NULL) break;
+                m_dynamic_entries[entry->d_tag] = entry->d_un.d_val;
+            }
+        }
+        return true;
+    }
     return false;
 }
 
 uint64_t ElfParser::get_dynamic_entry(uint64_t tag) {
-    return 0;
+    if (!parse_dynamic_section()) return 0;
+    auto it = m_dynamic_entries.find(tag);
+    return it == m_dynamic_entries.end() ? 0 : it->second;
 }
 
 std::vector<uint64_t> ElfParser::get_plt_addresses() {
