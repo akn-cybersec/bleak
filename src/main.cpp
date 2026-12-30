@@ -55,18 +55,24 @@ namespace Color {
         if (command == "history") return YELLOW;
         if (command == "version") return GREEN;
         if (command == "help") return CYAN;
-        return WHITE;
+        return nullptr;
     }
 
     struct CommandGuard {
-        explicit CommandGuard(const std::string& command) {
-            std::cout << command_color(command);
-            std::cerr << command_color(command);
+        bool colored;
+
+        explicit CommandGuard(const std::string& command, bool use_color) {
+            const char* color = command_color(command);
+            colored = use_color && color != nullptr;
+            if (colored) {
+                std::cout << color;
+            }
         }
 
         ~CommandGuard() {
-            std::cout << RESET;
-            std::cerr << RESET;
+            if (colored) {
+                std::cout << RESET;
+            }
         }
     };
 }
@@ -87,6 +93,16 @@ namespace Color {
 // Global for signal handling
 ElfParser* g_current_elf = nullptr;
 CacheSession* g_cache_session = nullptr;
+bool g_error_use_color = false;
+
+template <typename... Args>
+void report_error(const Args&... args) {
+    if (g_error_use_color) std::cerr << Color::BOLD << Color::RED;
+    std::cerr << "error: ";
+    (std::cerr << ... << args);
+    if (g_error_use_color) std::cerr << Color::RESET;
+    std::cerr << "\n";
+}
 
 // History file
 std::vector<std::string> command_history;
@@ -379,7 +395,7 @@ int cmd_decompile(ElfParser& elf, const std::string& target) {
     }
 
     if (selected_source == nullptr) {
-        std::cerr << "Error: Decompiler backend not found. Candidates:\n";
+        report_error("decompiler backend not found. candidates:");
         for (const DecompilerCandidate& candidate : candidates) {
             std::cerr << "  python=" << candidate.interpreter
                       << ", script=" << candidate.script << "\n";
@@ -413,7 +429,7 @@ int cmd_decompile(ElfParser& elf, const std::string& target) {
     std::string stdout_text;
     int exit_status = -1;
     if (!run_decompiler(interpreter, script, elf.get_filename(), target, stdout_text, exit_status)) {
-        std::cerr << "Error: Could not run decompiler\n";
+        report_error("could not run decompiler");
         return 1;
     }
 
@@ -421,7 +437,7 @@ int cmd_decompile(ElfParser& elf, const std::string& target) {
         nlohmann::json result = nlohmann::json::parse(stdout_text);
         if (!result.is_object()) throw std::runtime_error("Decompiler returned non-object JSON");
         if (result.contains("error")) {
-            std::cerr << "Error: " << result.at("error").get<std::string>() << "\n";
+            report_error(result.at("error").get<std::string>());
             return 1;
         }
         if (!result.contains("address") || !result.contains("function") ||
@@ -435,7 +451,7 @@ int cmd_decompile(ElfParser& elf, const std::string& target) {
         std::string returned_version = result.at("decompiler_version").get<std::string>();
         std::string output = result.at("output").get<std::string>();
         if (returned_version != decompiler_version) {
-            std::cerr << "Error: Unsupported decompiler version: " << returned_version << "\n";
+            report_error("unsupported decompiler version: ", returned_version);
             return 1;
         }
         if (g_cache_session) {
@@ -444,14 +460,14 @@ int cmd_decompile(ElfParser& elf, const std::string& target) {
         std::cout << output;
         return (WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0) ? 0 : 1;
     } catch (const std::exception& error) {
-        std::cerr << "Error: Invalid decompiler response: " << error.what() << "\n";
+        report_error("invalid decompiler response: ", error.what());
         return 1;
     }
 }
 
 void cmd_xrefs(ElfParser& elf, Disassembler& dis, const std::string& target) {
     if (!is_hex_address(target)) {
-        std::cerr << Color::RED << "Error: Address must be in hex format (e.g., 0x401234)" << Color::RESET << "\n";
+        report_error("address must be in hex format (e.g., 0x401234)");
         return;
     }
     
@@ -477,7 +493,7 @@ void cmd_xrefs(ElfParser& elf, Disassembler& dis, const std::string& target) {
 
 void cmd_patch(ElfParser& elf, const std::string& target, const std::string& hex_bytes) {
     if (!is_hex_address(target)) {
-        std::cerr << Color::RED << "Error: Address must be in hex format (e.g., 0x401234)" << Color::RESET << "\n";
+        report_error("address must be in hex format (e.g., 0x401234)");
         return;
     }
     
@@ -497,12 +513,12 @@ void cmd_patch(ElfParser& elf, const std::string& target, const std::string& hex
 void cmd_hexdump(ElfParser& elf, const std::string& section, size_t offset, size_t length) {
     std::vector<uint8_t> data = elf.get_section_data(section);
     if (data.empty()) {
-        std::cerr << Color::RED << "Error: Section '" << section << "' not found or empty\n";
+        report_error("section '", section, "' not found or empty");
         return;
     }
     
     if (offset >= data.size()) {
-        std::cerr << Color::RED << "Error: Offset " << offset << " exceeds section size " << data.size() << "\n";
+        report_error("offset ", offset, " exceeds section size ", data.size());
         return;
     }
     
@@ -564,7 +580,7 @@ void cmd_sections(ElfParser& elf) {
 void cmd_segments(ElfParser& elf) {
     std::vector<SegmentInfo> segments = elf.get_segments();
     if (segments.empty()) {
-        std::cerr << Color::YELLOW << "No program segments found" << Color::RESET << "\n";
+        report_error("no program segments found");
         return;
     }
     
@@ -750,7 +766,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     std::string cmd = input;
     if (input == "!!") {
         if (command_history.empty()) {
-            std::cerr << Color::YELLOW << "No commands in history" << Color::RESET << "\n";
+            report_error("no commands in history");
             return true;
         }
         cmd = command_history.back();
@@ -759,13 +775,13 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
         try {
             size_t idx = std::stoul(input.substr(1)) - 1;
             if (idx >= command_history.size()) {
-                std::cerr << Color::RED << "Invalid history index" << Color::RESET << "\n";
+                report_error("invalid history index");
                 return true;
             }
             cmd = command_history[idx];
             std::cout << Color::BLUE << "Repeating: " << cmd << "\n";
         } catch (...) {
-            std::cerr << Color::RED << "Invalid history command" << Color::RESET << "\n";
+            report_error("invalid history command");
             return true;
         }
     }
@@ -780,7 +796,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     }
 
     std::unique_ptr<Color::CommandGuard> command_guard;
-    if (command != "info" && command != "help") command_guard = std::make_unique<Color::CommandGuard>(command);
+    if (command != "info" && command != "help") command_guard = std::make_unique<Color::CommandGuard>(command, use_color);
 
     if (command == "exit" || command == "quit") {
         return false;
@@ -805,7 +821,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
             uint64_t parsed_length = 0;
             if (!parse_u64(len_str, parsed_length) ||
                 parsed_length > std::numeric_limits<size_t>::max()) {
-                std::cerr << "Error: Usage: strings [min_len]" << "\n";
+                report_error("usage: strings [min_len]");
                 return true;
             }
             min_len = static_cast<size_t>(parsed_length);
@@ -815,7 +831,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     else if (command == "disas") {
         std::string target;
         if (!(iss >> target)) {
-            std::cerr << Color::RED << "Error: Missing function name or address" << Color::RESET << "\n";
+            report_error("missing function name or address");
             return true;
         }
         Disassembler dis;
@@ -824,7 +840,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     else if (command == "decompile") {
         std::string target;
         if (!(iss >> target)) {
-            std::cerr << Color::RED << "Error: Missing function name or address" << Color::RESET << "\n";
+            report_error("missing function name or address");
             return true;
         }
         cmd_decompile(elf, target);
@@ -832,7 +848,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     else if (command == "xrefs") {
         std::string target;
         if (!(iss >> target)) {
-            std::cerr << Color::RED << "Error: Missing target address" << Color::RESET << "\n";
+            report_error("missing target address");
             return true;
         }
         Disassembler dis;
@@ -841,7 +857,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
     else if (command == "patch") {
         std::string target, hex_bytes;
         if (!(iss >> target >> hex_bytes)) {
-            std::cerr << Color::RED << "Error: Missing address or hex bytes" << Color::RESET << "\n";
+            report_error("missing address or hex bytes");
             return true;
         }
         cmd_patch(elf, target, hex_bytes);
@@ -851,20 +867,20 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
         size_t offset = 0, length = 256;
         iss >> section;
         if (section.empty()) {
-            std::cerr << Color::RED << "Error: Missing section name" << Color::RESET << "\n";
+            report_error("missing section name");
             return true;
         }
         std::string value;
         uint64_t parsed_value = 0;
         if (iss >> value) {
             if (!parse_u64(value, parsed_value) || parsed_value > std::numeric_limits<size_t>::max()) {
-                std::cerr << "Error: Usage: hexdump <section> [offset] [len]" << "\n";
+                report_error("usage: hexdump <section> [offset] [len]");
                 return true;
             }
             offset = static_cast<size_t>(parsed_value);
             if (iss >> value) {
                 if (!parse_u64(value, parsed_value) || parsed_value > std::numeric_limits<size_t>::max()) {
-                    std::cerr << "Error: Usage: hexdump <section> [offset] [len]" << "\n";
+                    report_error("usage: hexdump <section> [offset] [len]");
                     return true;
                 }
                 length = static_cast<size_t>(parsed_value);
@@ -910,7 +926,7 @@ bool execute_command(ElfParser& elf, const std::string& input, bool use_color) {
         cmd_history();
     }
     else if (!command.empty()) {
-        std::cerr << Color::RED << "Unknown command: " << command << ". Type 'help' for available commands." << Color::RESET << "\n";
+        report_error("unknown command: ", command, ". type 'help' for available commands");
     }
     
     return true;
@@ -1118,7 +1134,7 @@ bool cmd_rop_export(ElfParser& elf, Disassembler& dis,
         if (addr_str.substr(0, 2) == "0x") {
             uint64_t address = 0;
             if (!parse_u64(addr_str, address)) {
-                std::cerr << "Error: Usage: rop export <addr1,addr2,...> <filename>" << "\n";
+                report_error("usage: rop export <addr1,addr2,...> <filename>");
                 return false;
             }
             addrs.push_back(address);
@@ -1126,7 +1142,7 @@ bool cmd_rop_export(ElfParser& elf, Disassembler& dis,
     }
     
     if (addrs.empty()) {
-        std::cerr << Color::RED << "Error: No valid addresses provided" << Color::RESET << "\n";
+        report_error("no valid addresses provided");
         return false;
     }
     
@@ -1142,7 +1158,7 @@ bool cmd_rop_export(ElfParser& elf, Disassembler& dis,
         file << rop.to_python_exploit(chain);
         std::cout << Color::GREEN << "[+] Exported ROP chain to " << filename << Color::RESET << std::endl;
     } else {
-        std::cerr << Color::RED << "Error: Could not write to " << filename << Color::RESET << std::endl;
+        report_error("could not write to ", filename);
     }
     return true;
 }
@@ -1150,6 +1166,7 @@ int main(int argc, char* argv[]) {
     const bool stdout_is_terminal = isatty(STDOUT_FILENO);
     const bool use_color = stdout_is_terminal && std::getenv("NO_COLOR") == nullptr;
     const bool color_prompt = use_color && isatty(STDIN_FILENO);
+    g_error_use_color = isatty(STDERR_FILENO) && std::getenv("NO_COLOR") == nullptr;
 
     const auto is_help_flag = [](const char* arg) {
         return std::string(arg) == "--help" || std::string(arg) == "-h";
@@ -1175,8 +1192,8 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc == 2) {
-            std::cerr << "error: command '" << argv[1]
-                      << "' requires a binary. Run 'bleak <command> --help' for help.\n";
+            report_error("command '", argv[1], "' requires a binary");
+            std::cerr << "run 'bleak <command> --help' for help\n";
             return 1;
         }
     }
@@ -1187,15 +1204,15 @@ int main(int argc, char* argv[]) {
         for (int i = 3; i < argc; ++i) command_help = command_help || is_help_flag(argv[i]);
         if (command_help) {
             if (print_command_help(command, use_color)) return 0;
-            std::cerr << "error: unknown command '" << command
-                      << "'. Run 'bleak --help' for a list of commands.\n";
+            report_error("unknown command '", command, "'");
+            std::cerr << "run 'bleak --help' for a list of commands\n";
             return 1;
         }
     }
 
     if (argc == 3 && is_help_flag(argv[2])) {
-        std::cerr << "error: unknown command '" << argv[1]
-                  << "'. Run 'bleak --help' for a list of commands.\n";
+        report_error("unknown command '", argv[1], "'");
+        std::cerr << "run 'bleak --help' for a list of commands\n";
         return 1;
     }
 
@@ -1237,7 +1254,7 @@ int main(int argc, char* argv[]) {
     cache.record_command(command_text);
     if (stdout_is_terminal && command != "version") print_version(use_color);
     std::unique_ptr<Color::CommandGuard> command_guard;
-    if (command != "decompile" && command != "info" && command != "help") command_guard = std::make_unique<Color::CommandGuard>(command);
+    if (command != "decompile" && command != "info" && command != "help") command_guard = std::make_unique<Color::CommandGuard>(command, use_color);
     
     if (command == "info") {
         cmd_info(elf);
@@ -1251,7 +1268,7 @@ int main(int argc, char* argv[]) {
             uint64_t parsed_length = 0;
             if (!parse_u64(argv[3], parsed_length) ||
                 parsed_length > std::numeric_limits<size_t>::max()) {
-                std::cerr << "Error: Usage: strings [min_len]" << "\n";
+                report_error("usage: strings [min_len]");
                 return 1;
             }
             min_len = static_cast<size_t>(parsed_length);
@@ -1260,7 +1277,7 @@ int main(int argc, char* argv[]) {
     }
     else if (command == "disas") {
         if (argc < 4) {
-            std::cerr << Color::RED << "Error: Missing function name or address" << Color::RESET << "\n";
+            report_error("missing function name or address");
             return 1;
         }
         Disassembler dis;
@@ -1268,14 +1285,14 @@ int main(int argc, char* argv[]) {
     }
     else if (command == "decompile") {
         if (argc < 4) {
-            std::cerr << "Error: Missing function name or address\n";
+            report_error("missing function name or address");
             return 1;
         }
         return cmd_decompile(elf, argv[3]);
     }
     else if (command == "rop") {
         if (argc < 4) {
-            std::cerr << Color::RED << "Error: Missing ROP subcommand" << Color::RESET << "\n";
+            report_error("missing ROP subcommand");
             return 1;
         }
 
@@ -1295,19 +1312,19 @@ int main(int argc, char* argv[]) {
         }
         else if (subcommand == "export") {
             if (argc < 6) {
-                std::cerr << Color::RED << "Error: Missing gadget addresses or output filename" << Color::RESET << "\n";
+                report_error("missing gadget addresses or output filename");
                 return 1;
             }
             if (!cmd_rop_export(elf, dis, argv[4], argv[5])) return 1;
         }
         else {
-            std::cerr << Color::RED << "Error: Unknown ROP subcommand '" << subcommand << "'" << Color::RESET << "\n";
+            report_error("unknown ROP subcommand '", subcommand, "'");
             return 1;
         }
     }
     else if (command == "xrefs") {
         if (argc < 4) {
-            std::cerr << Color::RED << "Error: Missing target address" << Color::RESET << "\n";
+            report_error("missing target address");
             return 1;
         }
         Disassembler dis;
@@ -1315,7 +1332,7 @@ int main(int argc, char* argv[]) {
     }
     else if (command == "patch") {
         if (argc < 5) {
-            std::cerr << Color::RED << "Error: Missing address or hex bytes" << Color::RESET << "\n";
+            report_error("missing address or hex bytes");
             return 1;
         }
         cmd_patch(elf, argv[3], argv[4]);
@@ -1327,7 +1344,7 @@ int main(int argc, char* argv[]) {
         print_version(use_color);
     }
     else {
-        std::cerr << Color::RED << "Error: Unknown command '" << command << "'" << Color::RESET << "\n";
+        report_error("unknown command '", command, "'");
         print_usage(use_color);
         return 1;
     }
