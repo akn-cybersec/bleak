@@ -3,6 +3,7 @@
 #include "patcher.h"
 #include "rop_finder.h"
 #include "cache.h"
+#include "version.h"
 #include "third_party/nlohmann/json.hpp"
 #include <iostream>
 #include <iomanip>
@@ -76,19 +77,6 @@ namespace Color {
         }
     };
 }
-
-// Stamped at build time via -DBLEAK_VERSION / -DBLEAK_BUILD_INFO in the Makefile.
-// Falls back to these defaults if built without the Makefile (e.g. a raw g++ invocation),
-// so `bleak --version` always prints something useful for debugging stale installs.
-#ifndef BLEAK_VERSION
-#define BLEAK_VERSION "dev"
-#endif
-#ifndef BLEAK_BUILD_INFO
-#define BLEAK_BUILD_INFO "unknown-build"
-#endif
-#ifndef BLEAK_DECOMPILER_VERSION
-#define BLEAK_DECOMPILER_VERSION "10.0.8"
-#endif
 
 // Global for signal handling
 ElfParser* g_current_elf = nullptr;

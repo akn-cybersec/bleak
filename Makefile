@@ -19,7 +19,6 @@ BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
 CXXFLAGS += -DBLEAK_VERSION=\"$(VERSION)\"
 CXXFLAGS += -DBLEAK_BUILD_INFO=\"$(GIT_HASH)-$(BUILD_DATE)\"
-CXXFLAGS += -DBLEAK_DECOMPILER_VERSION=\"10.0.8\"
 
 # Target and sources
 TARGET = bleak
@@ -28,7 +27,7 @@ BUILD_DIR = build
 
 SOURCES = $(SRC_DIR)/main.cpp $(SRC_DIR)/cache.cpp $(SRC_DIR)/elf_parser.cpp $(SRC_DIR)/disassembler.cpp $(SRC_DIR)/patcher.cpp $(SRC_DIR)/rop_finder.cpp
 OBJECTS = $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(SOURCES))
-HEADERS = $(SRC_DIR)/elf_parser.h $(SRC_DIR)/disassembler.h $(SRC_DIR)/patcher.h $(SRC_DIR)/rop_finder.h $(SRC_DIR)/cache.h $(SRC_DIR)/third_party/nlohmann/json.hpp
+HEADERS = $(SRC_DIR)/elf_parser.h $(SRC_DIR)/disassembler.h $(SRC_DIR)/patcher.h $(SRC_DIR)/rop_finder.h $(SRC_DIR)/cache.h $(SRC_DIR)/version.h $(SRC_DIR)/third_party/nlohmann/json.hpp
 
 # Colors: enabled once when stdout is a terminal and NO_COLOR is unset.
 ifeq ($(origin NO_COLOR),undefined)
